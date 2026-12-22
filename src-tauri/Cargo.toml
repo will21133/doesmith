@@ -1,0 +1,19 @@
+[package]
+name = "doesmith"
+version = "0.1.0"
+description = "DOEsmith — open-source design of experiments (DOE)"
+license = "GPL-3.0-or-later"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+sys-locale = "0.3"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"

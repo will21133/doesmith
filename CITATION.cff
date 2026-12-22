@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use DOEsmith in your work, please cite it as below."
+title: "DOEsmith: open-source design of experiments software with an MCP server"
+type: software
+authors:
+  - alias: will21133
+repository-code: "https://github.com/will21133/doesmith"
+url: "https://github.com/will21133/doesmith"
+license: GPL-3.0-or-later
+version: 0.1.0
+date-released: 2026-12-22
+keywords:
+  - design of experiments
+  - DOE
+  - response surface methodology
+  - Box-Behnken design
+  - central composite design
+  - factorial design
+  - Taguchi orthogonal array
+  - ANOVA
+  - Design-Expert alternative
+  - Model Context Protocol

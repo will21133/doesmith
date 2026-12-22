@@ -1,0 +1,133 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  windows:
+    name: Windows installer
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Bundle resources
+        run: node scripts/bundle.mjs
+      - name: Build installer
+        run: npx tauri build --bundles nsis
+      - name: Install and self-test
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\DOEsmith", "$env:LOCALAPPDATA\Programs\DOEsmith", "$env:ProgramFiles\DOEsmith" -Filter 'doesmith.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { Get-ChildItem $env:LOCALAPPDATA -Filter 'doesmith.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 3 | ForEach-Object { $_.FullName }; throw 'doesmith.exe not found after install' }
+          Write-Host "Installed: $($exe.FullName)"
+          $data = Join-Path $env:RUNNER_TEMP 'selftest'
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          $env:DOESMITH_SELFTEST = '1'
+          $env:DOESMITH_DATA_DIR = $data
+          $env:DOESMITH_EXPORT_DIR = Join-Path $data 'exports'
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          $log = Join-Path $data 'selftest.log'
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 2
+            if ((Test-Path $log) -and (Select-String -Path $log -Pattern '"step":"(done|error)"' -Quiet)) { break }
+          }
+          if (Test-Path $log) { Get-Content $log } else { Write-Host 'No self-test log' }
+          Get-ChildItem $env:LOCALAPPDATA -Filter 'server.log' -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -like '*doesmith*' } | ForEach-Object { Write-Host "--- $($_.FullName)"; Get-Content $_.FullName }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not (Test-Path $log)) { throw 'Self-test did not run' }
+          $failed = Select-String -Path $log -Pattern '"ok":false'
+          if ($failed) { throw "Self-test step failed: $failed" }
+          if (-not (Select-String -Path $log -Pattern '"step":"done"' -Quiet)) { throw 'Self-test did not finish' }
+          $q = Get-ChildItem (Join-Path $data 'exports') -Filter "*.docx" | Select-Object -First 1
+          $x = Get-ChildItem (Join-Path $data 'exports') -Filter "*.xlsx" | Select-Object -First 1
+          if (-not $q -or $q.Length -lt 2000) { throw "Word export missing or empty" }
+          if (-not $x -or $x.Length -lt 2000) { throw "Excel export missing or empty" }
+          Write-Host "Exports: $($q.Name) $($q.Length) bytes, $($x.Name) $($x.Length) bytes"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DOEsmith-Windows
+          path: src-tauri/target/release/bundle/nsis/*.exe
+
+  macos:
+    name: macOS (${{ matrix.arch }})
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: node scripts/bundle.mjs
+      - name: Build
+        run: |
+          npx tauri build --bundles app
+          bash scripts/make-dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DOEsmith-macOS-${{ matrix.arch }}
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+
+  release:
+    name: Release
+    needs: [windows, macos]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

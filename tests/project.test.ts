@@ -1,0 +1,84 @@
+// Changes and undo, import of finished runs, reports and files.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { applyChange, emptyProject, parseProject } from '../core/model.ts';
+import { exampleProject } from '../core/example.ts';
+import { fromTable, makeRuns, options } from '../core/plan.ts';
+import { fitResponse } from '../core/regress.ts';
+import { advice, equations, reportText, rScript, sig, pText } from '../core/report.ts';
+import { columnsOf, parseDelimited, xlsxRows } from '../app/importers.ts';
+import { EXPORT_KINDS, makeExport } from '../app/exporters.ts';
+import { ZipReader } from '../app/zip.ts';
+
+test('changes: values of removed runs come back with undo; single cells merge', () => {
+  const p = exampleProject('en');
+  const { runs, factors } = makeRuns(p.factors, { kind: 'ccd', seed: 2 });
+  const r = applyChange(p, { plan: { factors, design: { kind: 'ccd', seed: 2 }, runs } });
+  assert.equal(Object.keys(r.project.responses[0].values).length, 0);
+  assert.deepEqual(applyChange(r.project, r.inverse).project, p);
+  const id = p.responses[0].id;
+  const a = applyChange(p, { cells: [{ response: id, run: p.runs[0].id, value: 1 }] });
+  const b = applyChange(a.project, { cells: [{ response: id, run: p.runs[1].id, value: null }], runs: [{ id: p.runs[2].id, excluded: true, note: 'spilled' }] });
+  assert.equal(b.project.responses[0].values[p.runs[0].id], 1);
+  assert.equal(b.project.runs[2].note, 'spilled');
+  assert.equal(fitResponse(b.project, b.project.responses[0]).n, 15);
+  const back = applyChange(b.project, b.inverse).project;
+  assert.equal(back.responses[0].values[p.runs[1].id], p.responses[0].values[p.runs[1].id]);
+  assert.ok(!back.runs[2].excluded);
+  assert.throws(() => parseProject({ ...p, runs: [{ ...p.runs[0], x: {} }] }), /has no setting/);
+  assert.throws(() => parseProject({ app: 'semsmith' }), /not a DOEsmith/);
+});
+
+test('import: factors and responses from a table, units from names, central composite coding', () => {
+  const c = columnsOf(parseDelimited('Run,Temp (°C),Time,Kind,Yield (%)\n1,60,10,a,50\n2,80,10,b,55\n3,60,30,a,\n4,80,30,b,61\n'));
+  const t = fromTable(c, ['temp (°C)', 'Time', 'Kind'], ['Yield (%)']);
+  assert.equal(t.factors[0].name, 'Temp');
+  assert.equal(t.factors[0].unit, '°C');
+  assert.equal(t.factors[2].type, 'categorical');
+  assert.deepEqual(Object.values(t.responses[0].values), [50, 55, null, 61]);
+  assert.throws(() => fromTable(c, ['Nope'], []), /Columns: Run/);
+  const ccd = fromTable([{ name: 'x', values: [68.18, 75, 85, 95, 101.82, 75, 95] }], ['x'], []);
+  assert.deepEqual([ccd.factors[0].low, ccd.factors[0].high], [75, 95]);
+  assert.equal(ccd.runs.length, 7);
+});
+
+test('advice on designs: the usual choice comes first', () => {
+  const num = (i: number) => ({ id: `f${i}`, name: `F${i}`, unit: '', type: 'numeric' as const, low: 0, high: 1, levels: [] });
+  const F = (k: number) => Array.from({ length: k }, (_, i) => num(i));
+  const best = (k: number, g: 'optimise' | 'screen' | 'compare') => options(F(k), g).find((o) => o.recommended)!;
+  assert.equal(best(3, 'optimise').design.kind, 'bbd');
+  assert.equal(best(3, 'optimise').runs, 17);
+  assert.equal(best(2, 'optimise').design.kind, 'ccd');
+  assert.equal(best(7, 'screen').runs, 16);
+  assert.match(best(7, 'screen').title.en, /resolution IV/);
+  const l3 = Array.from({ length: 4 }, (_, i) => ({ ...num(i), type: 'categorical' as const, levels: ['a', 'b', 'c'] }));
+  assert.equal(options(l3, 'compare')[0].design.array, 'L9');
+  assert.ok(options(l3, 'optimise').some((o) => o.design.kind === 'optimal'));
+});
+
+test('report: warnings, text, equations, R script, files', () => {
+  const p = exampleProject('en');
+  const r = p.responses[0];
+  const f = fitResponse(p, r);
+  assert.match(reportText(p, r, 'en'), /A Box–Behnken design with 17 runs, 5 of them at the centre/);
+  assert.match(reportText(p, r, 'en'), /F\(9, 7\) = 170\.48, p < 0\.0001/);
+  assert.match(reportText(p, r, 'zh'), /失拟项不显著/);
+  assert.match(equations(p, r, f).coded, /^Tensile strength = 47\.28 \+ 2\.937 A − 3\.600 B/);
+  assert.equal(sig(-0.0001234), '−0.0001234');
+  assert.equal(sig(1234567.8, 4), '1234568');
+  assert.equal(pText(0.00002), '< 0.0001');
+  // A result typed ten times too large is noticed
+  const id = p.runs.find((x) => x.type !== 'center')!.id;
+  const q = { ...p, responses: [{ ...r, values: { ...r.values, [id]: 473 } }] };
+  assert.ok(advice(q, q.responses[0], fitResponse(q, q.responses[0])).some((a) => ['lof', 'outlier', 'pred', 'model'].includes(a.code)));
+  const s = rScript(p);
+  assert.match(s, /m1 <- lm\(y1 ~ A \+ B \+ C \+ A:B/);
+  assert.match(s, /I\(A\^2\)/);
+  for (const lang of ['en', 'zh'] as const) for (const k of EXPORT_KINDS) assert.ok(makeExport(p, k, { lang }).data.length > 200, k);
+  const png = { title: 'Surface', data: Buffer.from('89504e47', 'hex'), w: 500, h: 400 };
+  const z = new ZipReader(makeExport(p, 'docx', { lang: 'en', figures: [png] }).data as Buffer, 'docx');
+  assert.match(z.text('word/document.xml')!, /Suggested settings/);
+  assert.ok(z.read('word/media/diagram1.png'));
+  assert.equal(xlsxRows(makeExport(p, 'runsheet-xlsx', { lang: 'en' }).data as Buffer).length, 18);
+  assert.throws(() => makeExport(emptyProject('x'), 'docx', { lang: 'en' }), /Create a design first/);
+});

@@ -1,0 +1,171 @@
+// Data files: .csv, .tsv, .txt, .xlsx and SPSS .sav / .zsav, as columns of numbers or labels.
+import { extname } from 'node:path';
+import { UserError } from '../core/model.ts';
+import { parseXml, kids, type XmlNode } from '../core/xml.ts';
+import { ZipReader } from './zip.ts';
+import { readSav } from './sav.ts';
+
+export interface Column {
+  name: string;
+  values: (number | string | null)[];
+}
+
+export const DATA_EXT = ['csv', 'tsv', 'txt', 'xlsx', 'sav', 'zsav'];
+
+/** Decode text bytes: UTF-8 (with or without BOM), UTF-16 with a BOM, else GB18030 or Windows-1252. */
+export function decodeText(buf: Buffer): string {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf.subarray(2));
+  if (buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder('utf-16be').decode(buf.subarray(2));
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, '');
+  } catch {
+    // Not UTF-8: Chinese Windows files are usually GB18030 (GBK); otherwise Windows-1252
+    const gb = new TextDecoder('gb18030').decode(buf);
+    const cjk = (gb.match(/[一-鿿]/g) ?? []).length;
+    const odd = (gb.match(/[\uFFFD\u0080-\u00ff]/g) ?? []).length;
+    return cjk > odd ? gb : new TextDecoder('windows-1252').decode(buf);
+  }
+}
+
+export function parseDelimited(text: string): string[][] {
+  const first = text.split('\n', 1)[0];
+  const delim = [',', ';', '\t'].map((d) => [d, first.split(d).length] as const).sort((a, b) => b[1] - a[1])[0][0];
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') {
+        if (text[i + 1] === '"') (cell += '"'), i++;
+        else q = false;
+      } else cell += c;
+    } else if (c === '"' && cell === '') q = true;
+    else if (c === delim) (row.push(cell), (cell = ''));
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else cell += c;
+  }
+  if (cell !== '' || row.length) (row.push(cell), rows.push(row));
+  return rows.filter((r) => r.some((x) => x.trim() !== ''));
+}
+
+/** First sheet of an .xlsx as rows of text (shared and inline strings, numbers). */
+export function xlsxRows(buf: Buffer): string[][] {
+  const z = new ZipReader(buf, 'Excel file');
+  const shared = (() => {
+    const x = z.text('xl/sharedStrings.xml');
+    if (!x) return [];
+    return kids(parseXml(x).children[0], 'si').map((si) => {
+      let s = '';
+      const walk = (n: XmlNode) => {
+        for (const c of n.children) {
+          if (c.local === 't') s += c.text;
+          else if (c.local !== 'rPh') walk(c);
+        }
+      };
+      walk(si);
+      return s;
+    });
+  })();
+  // First sheet in workbook order
+  const wb = parseXml(z.text('xl/workbook.xml') ?? '');
+  const rels = parseXml(z.text('xl/_rels/workbook.xml.rels') ?? '');
+  const sheet = (() => {
+    const find = (n: XmlNode, l: string): XmlNode | undefined => n.children.find((c) => c.local === l) ?? n.children.map((c) => find(c, l)).find(Boolean);
+    const s = find(wb, 'sheet');
+    const rid = s ? Object.entries(s.attrs).find(([k]) => k.endsWith(':id'))?.[1] : undefined;
+    const relRoot = rels.children[0];
+    const target = relRoot?.children.find((r) => r.attrs.Id === rid)?.attrs.Target;
+    return target ? 'xl/' + target.replace(/^\/?xl\//, '').replace(/^\//, '') : 'xl/worksheets/sheet1.xml';
+  })();
+  const xml = z.text(sheet);
+  if (!xml) throw new UserError('The Excel file has no sheet.', 'Excel 文件里没有工作表。');
+  const rows: string[][] = [];
+  const colIdx = (ref: string) => {
+    const m = ref.match(/^[A-Z]+/);
+    let n = 0;
+    for (const ch of m ? m[0] : 'A') n = n * 26 + ch.charCodeAt(0) - 64;
+    return n - 1;
+  };
+  const find = (n: XmlNode, l: string): XmlNode | undefined => n.children.find((c) => c.local === l) ?? n.children.map((c) => find(c, l)).find(Boolean);
+  const data = find(parseXml(xml), 'sheetData');
+  for (const r of kids(data, 'row')) {
+    const row: string[] = [];
+    for (const c of kids(r, 'c')) {
+      const i = c.attrs.r ? colIdx(c.attrs.r) : row.length;
+      const t = c.attrs.t;
+      const v = c.children.find((x) => x.local === 'v')?.text ?? '';
+      let val = v;
+      if (t === 's') val = shared[Number(v)] ?? '';
+      else if (t === 'inlineStr') val = (() => {
+        let s = '';
+        const walk = (n: XmlNode) => n.children.forEach((x) => (x.local === 't' ? (s += x.text) : walk(x)));
+        walk(c);
+        return s;
+      })();
+      else if (t === 'b') val = v === '1' ? 'TRUE' : 'FALSE';
+      while (row.length < i) row.push('');
+      row[i] = val;
+    }
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((x) => String(x).trim() !== ''));
+}
+
+export function tableRows(name: string, buf: Buffer): string[][] {
+  const ext = extname(name).slice(1).toLowerCase();
+  if (ext === 'xlsx') return xlsxRows(buf);
+  if (ext === 'xls') throw new UserError('Old Excel files (.xls) are not supported. Save the file as .xlsx or .csv.', '不支持旧版 Excel 文件（.xls），请另存为 .xlsx 或 .csv。');
+  if (ext === 'csv' || ext === 'tsv' || ext === 'txt' || ext === 'dat') return parseDelimited(decodeText(buf));
+  throw new UserError('Data files can be .csv, .tsv, .txt, .xlsx or SPSS .sav.', '数据文件可以是 .csv、.tsv、.txt、.xlsx 或 SPSS .sav。');
+}
+
+const MISSING = new Set(['', '.', 'na', 'n/a', 'nan', 'null', '#null!', '#n/a', 'none', '-', '缺失']);
+const toNumber = (s: string): number | null => {
+  const t = s.trim();
+  if (!/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(t)) return null;
+  return Number(t);
+};
+
+/** Rows with a header to columns; numbers are recognised per column. */
+export function columnsOf(rows: string[][]): Column[] {
+  if (rows.length < 2) throw new UserError('The file needs a header row with variable names and at least one row of data.', '文件需要一行变量名作为表头，以及至少一行数据。');
+  const head = rows[0].map((h) => String(h ?? '').trim());
+  if (head.length > 1 && head.every((h) => toNumber(h) !== null)) throw new UserError('The first row must contain variable names, but it contains numbers.', '第一行应该是变量名，但现在是数字。');
+  const used = new Set<string>();
+  const out: Column[] = [];
+  const width = Math.max(...rows.slice(0, 200).map((r) => r.length));
+  for (let j = 0; j < Math.max(head.length, Math.min(width, head.length)); j++) {
+    const cells = rows.slice(1).map((r) => String(r[j] ?? ''));
+    if (!head[j] && cells.every((c) => !c.trim())) continue;
+    let name = head[j] || `V${j + 1}`;
+    for (let k = 2; used.has(name); k++) name = `${head[j] || `V${j + 1}`}_${k}`;
+    used.add(name);
+    const filled = cells.filter((c) => !MISSING.has(c.trim().toLowerCase()));
+    // Decimal commas: every filled cell is like 3,5
+    const comma = filled.length > 0 && filled.some((c) => /^\s*-?\d+,\d+\s*$/.test(c)) && filled.every((c) => /^\s*-?\d+(,\d+)?\s*$/.test(c));
+    const nums = filled.map((c) => toNumber(comma ? c.replace(',', '.') : c));
+    const numeric = nums.every((v) => v !== null);
+    out.push({
+      name,
+      values: cells.map((c) => {
+        if (MISSING.has(c.trim().toLowerCase())) return null;
+        return numeric ? toNumber(comma ? c.replace(',', '.') : c) : c.trim();
+      }),
+    });
+  }
+  if (!out.length) throw new UserError('The file has no columns with data.', '文件里没有含数据的列。');
+  return out;
+}
+
+/** Columns of a data file: .csv, .tsv, .txt, .xlsx, .sav */
+export function importTable(name: string, buf: Buffer): Column[] {
+  const ext = extname(name).slice(1).toLowerCase();
+  return ext === 'sav' || ext === 'zsav' ? readSav(buf) : columnsOf(tableRows(name, buf));
+}
