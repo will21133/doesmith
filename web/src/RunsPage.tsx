@@ -3,7 +3,8 @@ import { useRef, useState } from 'react';
 import { Plus, Printer, ArrowRight } from 'lucide-react';
 import { newResponse, type Response, type Run } from '../../core/model.ts';
 import { designName, setting } from '../../core/report.ts';
-import { getLang, L } from './i18n.ts';
+import { addRuns } from '../../core/plan.ts';
+import { errText, getLang, L } from './i18n.ts';
 import { Confirm, Menu, TextInput, toast } from './ui.tsx';
 import type { Ctx } from './Workspace.tsx';
 
@@ -54,6 +55,15 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
     if (cells.length) apply({ cells }, L('Paste results', '粘贴结果'));
     toast(bad ? L(`${cells.length} values pasted, ${bad} were not numbers`, `已粘贴 ${cells.length} 个值，${bad} 个不是数字`) : L(`${cells.length} values pasted`, `已粘贴 ${cells.length} 个值`), bad ? 'error' : 'info');
   };
+  const more = (what: 'center' | 'axial' | 'foldover') => {
+    try {
+      const extra = addRuns(p, what);
+      apply({ plan: { factors: p.factors, design: p.design, runs: [...p.runs, ...extra] } }, L('Add runs', '追加试验'));
+      toast(L(`${extra.length} runs added as a new block`, `已追加 ${extra.length} 次试验，作为新的区组`));
+    } catch (e) {
+      toast(errText(e), 'error');
+    }
+  };
   const missing = p.responses.map((r) => p.runs.filter((q) => !q.excluded && typeof r.values[q.id] !== 'number').length);
 
   return (
@@ -65,6 +75,19 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
         <button type="button" className="btn small" onClick={() => ctx.exportFile('runsheet-docx')}>
           <Printer size={13} /> {L('Run sheet (Word)', '试验记录表（Word）')}
         </button>
+        <Menu
+          align="right"
+          trigger={(open) => (
+            <button type="button" className="btn small" onClick={open}>
+              <Plus size={13} /> {L('Add runs', '追加试验')}
+            </button>
+          )}
+          items={[
+            { label: L('3 centre points: measure error, reveal curvature', '3 个中心点：估计误差、检查弯曲'), run: () => more('center') },
+            { label: L('Axial runs: turn a screening design into a response surface', '轴点：把筛选设计扩展成响应面'), run: () => more('axial') },
+            { label: L('Fold-over: separate main effects from interactions', '折叠：把主效应与交互作用分开'), run: () => more('foldover') },
+          ]}
+        />
         <button type="button" className="btn small" onClick={() => apply({ responses: [newResponse(p.responses.length, getLang() === 'zh')] }, L('Add response', '添加响应'))}>
           <Plus size={13} /> {L('Add a response', '添加响应')}
         </button>
@@ -196,5 +219,5 @@ function Cell({ value, at, label, onChange, onPaste, onMove }: { value: number |
 
 function Note({ run, onChange }: { run: Run; onChange: (s: string) => void }) {
   const [v, setV] = useState<string | null>(null);
-  return <input className="note-in" value={v ?? run.note ?? ''} placeholder={run.type === 'center' ? L('centre point', '中心点') : ''} aria-label={L(`Note for run ${run.order}`, `第 ${run.order} 次的备注`)} onChange={(e) => setV(e.target.value)} onBlur={() => (v !== null && v !== (run.note ?? '') && onChange(v.slice(0, 1000)), setV(null))} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />;
+  return <input className="note-in" value={v ?? run.note ?? ''} placeholder={run.type === 'center' ? L('centre point', '中心点') : run.type === 'confirm' ? L('confirmation run', '验证试验') : run.type === 'axial' ? L('axial run', '轴点') : ''} aria-label={L(`Note for run ${run.order}`, `第 ${run.order} 次的备注`)} onChange={(e) => setV(e.target.value)} onBlur={() => (v !== null && v !== (run.note ?? '') && onChange(v.slice(0, 1000)), setV(null))} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />;
 }

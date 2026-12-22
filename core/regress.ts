@@ -352,7 +352,7 @@ export interface Prepared {
 }
 export function prepare(p: Project, r: Response): Prepared {
   if (!p.runs.length) throw new UserError('Create a design or import runs first.', '请先生成设计或导入试验数据。');
-  const runs = [...p.runs].sort((a, b) => a.order - b.order).filter((x) => !x.excluded && r.values[x.id] !== null && r.values[x.id] !== undefined);
+  const runs = [...p.runs].sort((a, b) => a.order - b.order).filter((x) => !x.excluded && x.type !== 'confirm' && r.values[x.id] !== null && r.values[x.id] !== undefined);
   if (runs.length < 2) throw new UserError(`Enter the results of ${r.name} first.`, `请先填写 ${r.name} 的结果。`);
   return { factors: p.factors, runs, x: runs.map((q) => codeRun(p.factors, q)), y: runs.map((q) => r.values[q.id]!), block: runs.map((q) => q.block) };
 }
@@ -360,6 +360,8 @@ export function prepare(p: Project, r: Response): Prepared {
 /** Distinct settings of each factor in the runs decide what a model can contain. */
 export function defaultModel(p: Project): 'linear' | '2fi' | 'quadratic' {
   const k = p.design?.kind;
+  // Axial runs added to a screening design make curvature estimable
+  if (k !== 'array' && p.runs.some((r) => r.type === 'axial')) return 'quadratic';
   if (k === 'pb' || k === 'array') return 'linear';
   if (k === 'fractional' || k === 'full') {
     const three = p.factors.every((f) => f.type === 'categorical' || f.levels.length > 2);
@@ -389,7 +391,8 @@ export interface Prediction {
   ci: [number, number] | null;
   pi: [number, number] | null;
 }
-export function predict(f: Fit, factors: Factor[], x: number[], level = 0.95): Prediction {
+/** `mean`: the interval for the average of that many new runs instead of a single one */
+export function predict(f: Fit, factors: Factor[], x: number[], level = 0.95, mean = 1): Prediction {
   const row = [1, ...f.terms.flatMap((t) => termValues(t, factors, x))];
   let m = 0;
   row.forEach((v, i) => (m += v * f.beta[i]));
@@ -399,7 +402,7 @@ export function predict(f: Fit, factors: Factor[], x: number[], level = 0.95): P
   let h = 0;
   row.forEach((v, i) => (h += v * Cx[i]));
   const se = f.sd * Math.sqrt(Math.max(0, h));
-  const sp = f.sd * Math.sqrt(1 + Math.max(0, h));
+  const sp = f.sd * Math.sqrt(1 / mean + Math.max(0, h));
   const t = qt(1 - (1 - level) / 2, f.dfResidual);
   const iv = (s: number): [number, number] => {
     const a = back(m - t * s);
@@ -536,7 +539,8 @@ export function boxCox(p: Project, r: Response): { lambda: number; lo: number; h
   const lo = inside[0].l;
   const hi = inside[inside.length - 1].l;
   const cand: [Transform, number][] = [['none', 1], ['sqrt', 0.5], ['ln', 0], ['inverse', -1], ['square', 2]];
-  const advice: Transform = lo <= 1 && hi >= 1 ? 'none' : (cand.slice(1).filter(([, l]) => l >= lo - 0.05 && l <= hi + 0.05).sort((a, b) => Math.abs(a[1] - best.l) - Math.abs(b[1] - best.l))[0]?.[0] ?? 'none');
+  // When 1 is outside the interval some transformation helps: the usual one closest to the best power
+  const advice: Transform = lo <= 1 && hi >= 1 ? 'none' : cand.slice(1).sort((a, b) => Math.abs(a[1] - best.l) - Math.abs(b[1] - best.l))[0][0];
   return { lambda: best.l, lo, hi, curve, advice };
 }
 
@@ -573,6 +577,34 @@ export function lenth(f: Fit, factors: Factor[]): { rows: EffectRow[]; pse: numb
   const sorted = [...rows].sort((a, b) => Math.abs(a.effect) - Math.abs(b.effect));
   const m = rows.length;
   return { pse, me, rows: sorted.map((r, i) => ({ ...r, q: qnorm(0.5 + (0.5 * (i + 0.5)) / m), significant: Math.abs(r.effect) > me })).reverse() };
+}
+
+/** Main effects and two-factor interactions that the runs made cannot tell apart, whatever the design: "AB" → ["CE", "FG"]. */
+export function confounding(p: Pick<Project, 'factors' | 'runs'>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const F = p.factors;
+  const k = F.length;
+  const runs = p.runs.filter((r) => !r.excluded && r.type !== 'confirm' && r.type !== 'center');
+  if (k < 2 || k > 12 || runs.length < 4) return out;
+  const x = runs.map((r) => codeRun(F, r));
+  // Only for two-level parts: with more levels nothing is an exact copy
+  const two = F.map((f, i) => termDf(F.map((_, j) => (j === i ? 1 : 0)), F) === 1 && new Set(x.map((q) => q[i].toFixed(4))).size === 2);
+  const cols: { t: Term; v: number[] }[] = [];
+  const add = (t: Term) => {
+    const v = x.map((q) => termValues(t, F, q)[0]);
+    const m = v.reduce((a, b) => a + b, 0) / v.length;
+    const c = v.map((a) => a - m);
+    const s = Math.sqrt(c.reduce((a, b) => a + b * b, 0));
+    if (s > 1e-9) cols.push({ t, v: c.map((a) => a / s) });
+  };
+  for (let i = 0; i < k; i++) if (two[i]) add(F.map((_, j) => (j === i ? 1 : 0)));
+  for (let i = 0; i < k; i++) for (let j = i + 1; j < k; j++) if (two[i] && two[j]) add(F.map((_, l) => (l === i || l === j ? 1 : 0)));
+  for (let a = 0; a < cols.length; a++)
+    for (let b = 0; b < cols.length; b++) {
+      if (a === b) continue;
+      if (Math.abs(cols[a].v.reduce((s, v, i) => s + v * cols[b].v[i], 0)) > 0.9999) out.set(termId(cols[a].t), [...(out.get(termId(cols[a].t)) ?? []), termId(cols[b].t)]);
+    }
+  return out;
 }
 
 // ---------- Equation in real units ----------

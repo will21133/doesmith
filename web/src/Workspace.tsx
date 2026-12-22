@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Undo2, Redo2, Download, Languages, Home as HomeIcon, Sparkles } from 'lucide-react';
 import type { Change, Project } from '../../core/model.ts';
+import { fillFromTable } from '../../core/plan.ts';
 import { api, fileBase64 } from './api.ts';
 import { errText, getLang, L, setLang, t, useLang } from './i18n.ts';
 import { Menu, toast } from './ui.tsx';
@@ -78,6 +79,13 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
   const importTable = async (f: File) => {
     try {
       const { columns } = await api.readTable(f.name, await fileBase64(f));
+      // The filled-in run sheet of this project: keep the design, take the results
+      const own = fillFromTable(s.project, columns);
+      if (own?.cells.length) {
+        apply({ cells: own.cells }, L('Fill in results', '填入结果'));
+        toast(L(`${own.cells.length} results entered from your run sheet`, `已从试验记录表填入 ${own.cells.length} 个结果`));
+        return go('runs');
+      }
       dialog(<ImportDialog source={f.name} columns={columns} p={s.project} onClose={() => dialog(null)} onDone={(c) => { dialog(null); apply(c, L('Import runs', '导入试验')); go('analyse'); }} />);
     } catch (e) {
       toast(errText(e), 'error');

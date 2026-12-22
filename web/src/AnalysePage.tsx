@@ -108,7 +108,7 @@ function ModelPanel({ ctx, r, f, save }: { ctx: Ctx; r: Response; f: Fit | null;
       return [];
     }
   }, [p, r]);
-  const set = (t: Term[]) => save({ terms: t.map(termId) }, L('Change model', '修改模型'));
+  const set = (t: Term[], selection?: Response['selection']) => save({ terms: t.map(termId), selection }, L('Change model', '修改模型'));
   const toggle = (t: Term) => {
     if (ids.has(termId(t))) {
       // Terms that contain it cannot stay without it
@@ -121,7 +121,7 @@ function ModelPanel({ ctx, r, f, save }: { ctx: Ctx; r: Response; f: Fit | null;
     try {
       const s = backwardSelect(p, r, how);
       if (!s.steps.length) return toast(L('Nothing to remove.', '没有可删去的项。'));
-      set(s.terms);
+      set(s.terms, { how, ...(how === 'p' ? { alpha: 0.1 } : {}), removed: s.steps.map((x) => x.removed) });
       toast(L(`Removed: ${s.steps.map((x) => x.removed).join(', ')}`, `已删去：${s.steps.map((x) => x.removed).join('、')}`));
     } catch (e) {
       toast(errText(e), 'error');
@@ -194,7 +194,7 @@ function ModelPanel({ ctx, r, f, save }: { ctx: Ctx; r: Response; f: Fit | null;
         }}
       />
       {r.terms && (
-        <button type="button" className="link small" style={{ marginTop: 10 }} onClick={() => { const { terms: _t, ...rest } = r; ctx.apply({ responses: [{ ...rest, transform: 'none' }] }, L('Reset model', '恢复默认模型')); }}>
+        <button type="button" className="link small" style={{ marginTop: 10 }} onClick={() => { const { terms: _t, selection: _s, ...rest } = r; ctx.apply({ responses: [{ ...rest, transform: 'none' }] }, L('Reset model', '恢复默认模型')); }}>
           {L(`Back to the default model (${defaultModel(p)})`, '恢复默认模型')}
         </button>
       )}

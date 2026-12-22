@@ -48,7 +48,7 @@ async function call(name: string, args: Record<string, unknown>) {
 
 test('tools are listed with descriptions', async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 19);
+  assert.equal(tools.length, 20);
   for (const t of tools) assert.ok((t.description ?? '').length > 40, t.name);
   assert.match(client.getInstructions() ?? '', /Never invent results/);
 });
@@ -145,4 +145,72 @@ test('mistakes get answers an assistant can act on', async () => {
   assert.match(r.text, /absolute path/);
   r = await call('set_responses', { project: 'Dye', response: 'Uptake', goal: 'target' });
   assert.match(r.text, /needs target, low and high/);
+});
+
+test('round 1 of user tests: nothing is dropped silently, and the report says only what is known', async () => {
+  // Default fraction is labelled, with its aliases; centre points work with a category
+  const six = ['a', 'b', 'c', 'd', 'e'].map((n) => ({ name: n, low: 0, high: 10 }));
+  await call('create_project', { name: 'Scr', factors: [...six, { name: 'supplier', levels: ['A', 'B'] }], responses: [{ name: 'y' }] });
+  let r = await call('create_design', { project: 'Scr', kind: 'fractional', center_points: 3 });
+  assert.equal(r.data.runs, 22, '16 runs and 3 centre points for each supplier');
+  assert.equal(r.data.resolution, 4);
+  assert.match(r.data.design, /2\^\(6−2\)/);
+  const val = (q: any) => 20 + 0.8 * q.a + 0.5 * q.b + 0.06 * q.a * q.b + 0.3 * Math.sin(q.run * 7);
+  await call('enter_results', { project: 'Scr', results: r.data.run_sheet.map((q: any) => ({ run: q.run, value: Number(val(q).toFixed(3)) })) });
+  r = await call('reduce_model', { project: 'Scr' });
+  assert.ok(r.data.removed.length > 3);
+  let t = (await call('report', { project: 'Scr' })).text;
+  assert.match(t, /resolution IV \(generators /);
+  assert.match(t, /reduced by backward elimination \(terms with p > 0\.1 removed/);
+  assert.match(t, /cannot be told apart: AB = CE/);
+  assert.match(t, /run order was randomised/);
+
+  // The filled-in sheet of the project keeps the design
+  const sheet = (await call('export', { project: 'Scr', kind: 'csv' })).data.saved;
+  r = await call('import_runs', { project: 'Scr', path: sheet });
+  assert.match(r.data.recognised, /design was kept/);
+  assert.equal(r.data.results_entered, 22);
+
+  // Sequential work: axial runs, confirmation runs and their comparison
+  await call('create_project', { name: 'Seq', factors: [{ name: 'T', low: 60, high: 80 }, { name: 't', low: 10, high: 30 }], responses: [{ name: 'y' }] });
+  r = await call('create_design', { project: 'Seq', kind: 'full', center_points: 3, seed: 2 });
+  const f = (q: any, k = 0.15) => { const a = (q.T - 70) / 10, b = (q.t - 20) / 10; return Number((50 - 3 * (a - 0.3) ** 2 - 2 * (b + 0.4) ** 2 + k * Math.sin(q.run * 5)).toFixed(3)); };
+  await call('enter_results', { project: 'Seq', results: r.data.run_sheet.map((q: any) => ({ run: q.run, value: f(q) })) });
+  r = await call('add_runs', { project: 'Seq', kind: 'axial' });
+  assert.equal(r.data.added, 7);
+  await call('enter_results', { project: 'Seq', results: r.data.new_runs.map((q: any) => ({ run: q.run, value: f(q) })) });
+  await call('set_responses', { project: 'Seq', response: 'y', goal: 'max' });
+  r = await call('optimize', { project: 'Seq' });
+  assert.ok(Math.abs(r.data.solutions[0].settings.T - 73) < 1 && Math.abs(r.data.solutions[0].settings.t - 16) < 1.5, JSON.stringify(r.data.solutions[0]));
+  r = await call('add_runs', { project: 'Seq', kind: 'confirm', count: 3, settings: { T: 73, t: 16 } });
+  assert.deepEqual(r.data.new_runs.map((q: any) => q.run), [15, 16, 17]);
+  await call('enter_results', { project: 'Seq', results: r.data.new_runs.map((q: any) => ({ run: q.run, value: f(q) })) });
+  r = await call('get_project', { project: 'Seq' });
+  assert.equal(r.data.confirmation[0].results[0].agrees, true);
+  t = (await call('report', { project: 'Seq' })).text;
+  assert.match(t, /3 confirmation runs at T 73, t 16: y averaged .* in agreement/);
+  assert.match(t, /with 14 runs/, 'confirmation runs are not part of the design');
+
+  // Limits beyond the experiment are flagged and named afterwards
+  r = await call('optimize', { project: 'Seq', limits: { T: { high: 120 } } });
+  assert.match(r.data.warning, /go beyond the experiment/);
+  r = await call('optimize', { project: 'Seq' });
+  assert.match(r.data.settings_searched.T, /60 to 120 \(saved limit\)/);
+  r = await call('predict', { project: 'Seq', settings: { T: 'hot', t: 16 } });
+  assert.match(r.text, /not a number/);
+  r = await call('set_responses', { project: 'Seq', response: 'yy', goal: 'max' });
+  assert.match(r.text, /pass add: true/);
+  r = await call('set_responses', { project: 'Seq', response: 'y', goal: 'target', target: 50, low: 60, high: 70 });
+  assert.match(r.text, /outside/);
+  r = await call('set_responses', { project: 'Seq', response: 'y', goal: 'range', high: 49 });
+  assert.equal(r.data.goal.low, undefined);
+
+  // Imported data: no claim about randomisation; excluded runs with their reason
+  await call('exclude_run', { project: 'Import', run: 2, exclude: true, reason: 'power cut' });
+  t = (await call('report', { project: 'Import' })).text;
+  assert.doesNotMatch(t, /was randomised|random order\. Models/);
+  assert.match(t, /\[Add: which design was used/);
+  assert.match(t, /Run 2 was left out \(power cut\)/);
+  const zh = (await call('report', { project: 'Import', language: 'zh' })).text;
+  assert.match(zh, /请补充/);
 });

@@ -1,6 +1,6 @@
 // Files for the researcher: run sheet, tables in Word and Excel, report text, an R script.
 import { APP_VERSION, FILE_EXT, UserError, type Project, type Response } from '../core/model.ts';
-import { coefTable, designName, equations, factorTable, optimumTable, reportText, rScript, runTable, tables, type Table } from '../core/report.ts';
+import { coefTable, designName, equations, factorTable, methodsText, optimumTable, resultText, confirmationText, rScript, runTable, tables, type Table } from '../core/report.ts';
 import { fitResponse } from '../core/regress.ts';
 import { escapeXml } from '../core/xml.ts';
 import { zip } from './zip.ts';
@@ -223,7 +223,10 @@ export function makeExport(p: Project, kind: ExportKind, o: ExportInput): { file
         blocks.push({ kind: 'h2', text: t.title }, { kind: 'table', rows: t.rows });
         if (t.note) blocks.push({ kind: 'note', text: t.note });
       };
-      for (const r of done) blocks.push({ kind: 'p', text: reportText(p, r, lang) });
+      blocks.push({ kind: 'p', text: methodsText(p, lang) });
+      for (const r of done) blocks.push({ kind: 'p', text: resultText(p, r, lang) });
+      const conf = confirmationText(p, lang);
+      if (conf) blocks.push({ kind: 'p', text: conf });
       add(factorTable(p, lang));
       add(runs);
       for (const r of done) {

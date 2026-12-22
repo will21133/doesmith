@@ -21,7 +21,7 @@ It is made for students, researchers and engineers in chemistry, materials, food
 - **Orthogonal arrays** (Taguchi): L4, L8, L9, L12, L16, L18, L25, L27.
 - Centre points, repeats, blocks, random run order. A run sheet to print or fill in Excel.
 
-**2. Results**: type or paste them like in a spreadsheet, or import a finished table (Excel, CSV, SPSS).
+**2. Results**: type or paste them like in a spreadsheet, open the run sheet you filled in, or import a finished table (Excel, CSV, SPSS). Go on step by step: add centre points, axial runs (screening becomes a response surface) or a fold-over without losing what you have.
 
 **3. Analysis**
 - Analysis of variance with lack of fit, R², adjusted and predicted R², adequate precision, coefficients with confidence intervals and VIF, equations in coded and real units.
@@ -30,7 +30,7 @@ It is made for students, researchers and engineers in chemistry, materials, food
 - **Range analysis** (K, k, R, order of importance, best combination) for orthogonal arrays.
 - Warnings in plain language: lack of fit, over-fitting, outliers, effects the design cannot tell apart.
 
-**4. Best settings**: goals for one or several responses (largest, smallest, target, within limits) with weights and limits on the factors; desirability; prediction intervals for the confirmation runs; sliders to try any settings.
+**4. Best settings**: goals for one or several responses (largest, smallest, target, within limits) with weights and limits on the factors; desirability; sliders to try any settings; confirmation runs with one click and a check of their results against the prediction.
 
 **For your paper or report**: Word file with text, three-line tables and plots; Excel; plots as PNG or SVG; an R script that repeats the analysis.
 
@@ -85,6 +85,7 @@ Then ask, for example:
 | `list_projects`, `create_project`, `get_project`, `set_factors`, `set_responses` | Projects, factors, responses and their goals |
 | `create_design` | Randomised run sheet; what it can estimate; aliases |
 | `enter_results`, `import_runs`, `exclude_run` | Measured values from the person or a file |
+| `add_runs` | Confirmation runs, centre points, axial runs, fold-over |
 | `model_summary`, `fit_model`, `reduce_model`, `diagnostics` | Model choice, ANOVA, equations, warnings, residuals, Box–Cox |
 | `range_analysis` | K, k, R and best levels of orthogonal arrays |
 | `predict`, `optimize` | Predictions with intervals; best settings for one or several goals |

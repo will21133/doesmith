@@ -48,7 +48,8 @@ export const runSchema = z.object({
   std: z.number().int(),
   order: z.number().int(),
   block: z.number().int().default(0),
-  type: z.enum(['factorial', 'center', 'axial', 'edge', 'array', 'optimal', 'user']),
+  /** confirm: made at the chosen settings to test the prediction, never used to fit the model */
+  type: z.enum(['factorial', 'center', 'axial', 'edge', 'array', 'optimal', 'user', 'confirm']),
   /** Settings in real units by factor id */
   x: z.record(z.string(), z.union([z.number(), z.string()])),
   excluded: z.boolean().optional(),
@@ -75,6 +76,8 @@ export const responseSchema = z.object({
   values: z.record(z.string(), z.number().nullable()).default({}),
   /** Terms by letters (A, AB, A^2); absent = the default model of the design */
   terms: z.array(z.string().max(20)).max(200).optional(),
+  /** How the terms were chosen, when they were not chosen by hand */
+  selection: z.object({ how: z.enum(['p', 'aicc']), alpha: z.number().optional(), removed: z.array(z.string().max(20)).max(200) }).optional(),
   transform: z.enum(['none', 'sqrt', 'ln', 'log10', 'inverse', 'square']).default('none'),
   goal: goalSchema.prefault({ kind: 'none' }),
 });
@@ -113,6 +116,8 @@ export function emptyProject(name = 'New project', zh = false): Project {
 function repair(p: Project): Project {
   const rid = new Set(p.runs.map((r) => r.id));
   const responses = p.responses.map((r) => (Object.keys(r.values).every((k) => rid.has(k)) ? r : { ...r, values: Object.fromEntries(Object.entries(r.values).filter(([k]) => rid.has(k))) }));
+  // An orthogonal array compares listed settings as categories
+  if (p.design?.kind === 'array' && p.factors.some((f) => f.type === 'numeric' && f.levels.length > 2)) p = { ...p, factors: p.factors.map((f) => (f.type === 'numeric' && f.levels.length > 2 ? { ...f, type: 'categorical' } : f)) };
   return { ...p, responses: responses.some((r, i) => r !== p.responses[i]) ? responses : p.responses };
 }
 

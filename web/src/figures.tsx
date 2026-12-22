@@ -51,7 +51,7 @@ export function Contour({ p, f, a, b, at, r, mark }: { p: Project; f: Fit; a: nu
   const g = surface(f, F, a, b, at, 41);
   const m = new Map<string, { x: number; y: number; n: number }>();
   for (const q of p.runs) {
-    if (q.excluded) continue;
+    if (q.excluded || q.type === 'confirm') continue;
     const c = codeRun(F, q);
     // Only runs that lie in the slice shown
     if (F.some((_, i) => i !== a && i !== b && Math.abs(c[i] - at[i]) > 1e-6)) continue;

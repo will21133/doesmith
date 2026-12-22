@@ -68,7 +68,7 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
       try {
         const d = { ...design, seed: Math.floor(Math.random() * 1e6) + 1 };
         const r = makeRuns(draft, d);
-        apply({ plan: { factors: r.factors, design: d, runs: r.runs } }, L('New design', '新设计'));
+        apply({ plan: { factors: r.factors, design: r.design, runs: r.runs } }, L('New design', '新设计'));
         go('runs');
       } catch (e) {
         toast(errText(e), 'error');
@@ -210,8 +210,8 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
                 {L('times', '次')}
               </label>
             )}
-            {['full', 'fractional', 'pb', 'ccd', 'bbd'].includes(design.kind) && draft.every((f) => f.type === 'numeric') && (
-              <label className="inline-field" title={L('Repeats at the middle of all factors. They measure the random error and show whether the response is curved.', '所有因素取中间值的重复试验，用来估计随机误差，并检查响应是否弯曲。')}>
+            {['full', 'fractional', 'pb', 'ccd', 'bbd'].includes(design.kind) && draft.some((f) => f.type === 'numeric') && (
+              <label className="inline-field" title={L('Repeats at the middle of all factors (with categories: for each combination of them). They measure the random error and show whether the response is curved.', '所有因素取中间值的重复试验（有分类因素时，每种组合各做这么多次），用来估计随机误差，并检查响应是否弯曲。')}>
                 {L('Centre points', '中心点')}
                 <NumberInput value={design.centerPoints ?? 0} min={0} max={20} step={1} onChange={(v) => v !== null && setTune({ ...tune, centerPoints: Math.round(v) })} />
               </label>

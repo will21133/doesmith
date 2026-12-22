@@ -80,6 +80,12 @@ export function fraction(k: number, runs: number, generators?: string[]): Fracti
   return { k, runs, generators: g.map((w, i) => `${letter(base + i)} = ${w}`), resolution: bitCount(words[0]), words: words.map(wordOf) };
 }
 
+/** The smallest fraction that keeps main effects clear of two-factor interactions, else the smallest. */
+export function defaultFraction(k: number): number {
+  const s = fractionSizes(k);
+  return s.find((n) => fraction(k, n).resolution >= 4) ?? s[0];
+}
+
 export function fractionSizes(k: number): number[] {
   const out = Object.keys(GENERATORS).filter((x) => x.startsWith(`${k},`)).map((x) => Number(x.split(',')[1]));
   if (k <= 7) out.push(1 << k);
@@ -369,7 +375,15 @@ export function generate(factors: Factor[], d: DesignSpec): Point[] {
   };
   /** ±1 for a two-level category becomes its level index */
   const twoLevel = (r: number[]) => r.map((v, i) => (numeric[i] ? v : v > 0 ? 1 : 0));
-  const centers = (n: number, block = 0): Point[] => Array.from({ length: allNumeric ? n : 0 }, () => ({ x: new Array(k).fill(0), type: 'center' as const, block }));
+  /** Middle of the numeric factors, n times for every combination of categories */
+  const centers = (n: number, block = 0): Point[] => {
+    if (!n) return [];
+    if (!numeric.some(Boolean)) throw new UserError('Centre points need at least one numeric factor. Use replicates to measure error.', '中心点至少需要一个数值因素。请用重复试验来估计误差。');
+    let combos: number[][] = [[]];
+    factors.forEach((f, i) => (combos = combos.flatMap((c) => (numeric[i] ? [[...c, 0]] : f.levels.map((_, j) => [...c, j])))));
+    if (combos.length > 16) throw new UserError(`Centre points are needed for each of the ${combos.length} combinations of categories; that is too many. Use replicates instead.`, `每种分类组合都需要中心点，共 ${combos.length} 种，太多了。请改用重复试验。`);
+    return combos.flatMap((x) => Array.from({ length: n }, () => ({ x, type: 'center' as const, block })));
+  };
   const rep = <T,>(l: T[], n: number) => Array.from({ length: Math.max(1, n) }, () => l).flat();
   switch (d.kind) {
     case 'full': {
@@ -387,7 +401,7 @@ export function generate(factors: Factor[], d: DesignSpec): Point[] {
     case 'fractional':
     case 'pb': {
       two(d.kind === 'pb' ? 'A Plackett–Burman design' : 'A two-level fractional factorial', d.kind === 'pb' ? 'Plackett–Burman 设计' : '二水平部分析因设计');
-      const rows = d.kind === 'pb' ? plackettBurman(k, d.runs ?? ([12, 20, 24].find((n) => n > k) ?? 24)) : fractionPoints(k, d.runs ?? fractionSizes(k)[0]);
+      const rows = d.kind === 'pb' ? plackettBurman(k, d.runs ?? ([12, 20, 24].find((n) => n > k) ?? 24)) : fractionPoints(k, d.runs ?? defaultFraction(k));
       return withBlocks([...rep(rows.map(twoLevel), d.replicates ?? 1).map((x) => ({ x, type: 'factorial' as const, block: 0 })), ...centers(d.centerPoints ?? 0)], d.blocks ?? 1, d.replicates ?? 1, rows.length);
     }
     case 'ccd': {

@@ -1,12 +1,13 @@
 // Step 4: goals for the responses, the best settings, and predictions anywhere in the region.
 import { useMemo, useState } from 'react';
 import type { Goal, Project, Response } from '../../core/model.ts';
-import { canonical, goalLimits, optimize } from '../../core/analysis.ts';
+import { canonical, confirmations, goalLimits, optimize } from '../../core/analysis.ts';
+import { addRuns } from '../../core/plan.ts';
 import { fitResponse, predict, type Fit } from '../../core/regress.ts';
-import { code } from '../../core/design.ts';
-import { advice, num, sig } from '../../core/report.ts';
-import { errText, L } from './i18n.ts';
-import { NumberInput, Select } from './ui.tsx';
+import { code, decode } from '../../core/design.ts';
+import { advice, confirmationText, num, sig } from '../../core/report.ts';
+import { errText, getLang, L } from './i18n.ts';
+import { NumberInput, Select, toast } from './ui.tsx';
 import type { Ctx } from './Workspace.tsx';
 import { FactorSlider } from './AnalysePage.tsx';
 import { Figure } from './charts.tsx';
@@ -59,6 +60,18 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
     const { [id]: _old, ...rest } = p.limits;
     apply({ set: { limits: l && Object.keys(l).length ? { ...rest, [id]: l } : rest } }, L('Limits', '范围'));
   };
+  const confirm = () => {
+    try {
+      // Settings one can really dial in: four significant digits
+      const set = Object.fromEntries(p.factors.map((f, i) => [f.id, f.type === 'categorical' ? f.levels[x[i]] : Number(decode(f, x[i]).toPrecision(4))]));
+      const extra = addRuns(p, 'confirm', { count: 4, settings: set });
+      apply({ plan: { factors: p.factors, design: p.design, runs: [...p.runs, ...extra] } }, L('Add runs', '追加试验'));
+      toast(L('4 runs added at the end of the run sheet', '已在试验表末尾追加 4 次试验'));
+      go('runs');
+    } catch (e) {
+      toast(errText(e), 'error');
+    }
+  };
   const plotResp = ready.find((r) => r.goal.kind !== 'none' && fits.has(r.id)) ?? ready[0];
   const pf = fits.get(plotResp.id);
   const pair = pf ? G.topPair(pf, p.factors) : null;
@@ -70,12 +83,12 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
           <h2>{L('Goals', '目标')}</h2>
           <p className="muted small">{L('Say what you want from each response. The search weighs them against each other.', '说明对每个响应的要求，搜索时会综合权衡。')}</p>
           {ready.map((r) => {
-            const [lo, hi] = goalLimits(r);
+            const [lo, hi] = goalLimits(p, r);
             const g = r.goal;
             const field = (k: 'low' | 'high' | 'target', label: string, def: number) => (
               <label key={k}>
                 {label}
-                <NumberInput value={g[k] ?? null} nullable placeholder={sig(def, 3)} onChange={(v) => { const { [k]: _x, ...rest } = g; setFree(null); setPick(0); apply({ responses: [{ ...r, goal: (v === null ? rest : { ...rest, [k]: v }) as Goal }] }, L('Goal', '目标')); }} />
+                <NumberInput value={g[k] ?? null} nullable placeholder={Number.isNaN(def) ? L('no limit', '不限') : sig(def, 3)} onChange={(v) => { const { [k]: _x, ...rest } = g; setFree(null); setPick(0); apply({ responses: [{ ...r, goal: (v === null ? rest : { ...rest, [k]: v }) as Goal }] }, L('Goal', '目标')); }} />
               </label>
             );
             return (
@@ -99,7 +112,7 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
                     {g.kind === 'max' && [field('low', L('unacceptable below', '低于此值不可接受'), lo), field('high', L('fully satisfied at', '达到此值即满意'), hi)]}
                     {g.kind === 'min' && [field('low', L('fully satisfied at', '达到此值即满意'), lo), field('high', L('unacceptable above', '高于此值不可接受'), hi)]}
                     {g.kind === 'target' && [field('low', L('from', '下限'), lo), field('target', L('target', '目标'), (lo + hi) / 2), field('high', L('to', '上限'), hi)]}
-                    {g.kind === 'range' && [field('low', L('from', '下限'), lo), field('high', L('to', '上限'), hi)]}
+                    {g.kind === 'range' && [field('low', L('at least', '不低于'), NaN), field('high', L('at most', '不高于'), NaN)]}
                     <label>
                       {L('importance', '重要性')}
                       <Select value={String(g.importance)} options={['1', '2', '3', '4', '5'].map((v) => ({ value: v, label: v }))} onChange={(v) => setGoal(r, { importance: Number(v) })} />
@@ -173,7 +186,26 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
             </div>
           ))}
           {opt.o?.bestRun && <p className="muted small">{L(`Best run so far: run ${opt.o.bestRun.order} (${opt.o.bestRun.values.map((v) => `${v.name} ${v.value}`).join(', ')}), desirability ${num(opt.o.bestRun.desirability, 3)}.`, `已做试验中最好的是第 ${opt.o.bestRun.order} 次（${opt.o.bestRun.values.map((v) => `${v.name} ${v.value}`).join('，')}），满意度 ${num(opt.o.bestRun.desirability, 3)}。`)}</p>}
-          {sols.length > 0 && <p className="small">{L('Confirm before you rely on it: do 3 to 5 new runs at these settings. Their mean should fall within the prediction interval.', '使用之前请先验证：在这些条件下新做 3 到 5 次试验，平均值应落在预测区间内。')}</p>}
+          {opt.o && opt.o.beyond.length > 0 && <p className="error">{L(`The limits for ${opt.o.beyond.join(', ')} go beyond the experiment. There the model is a guess: do not rely on it without new runs.`, `${opt.o.beyond.join('、')} 的允许范围超出了试验范围，那里的预测只是推测，不做新试验就不能依赖。`)}</p>}
+          {opt.o && opt.o.free.length > 0 && <p className="muted small">{L(`The models do not depend on ${opt.o.free.join(', ')}: choose the cheapest setting.`, `模型与 ${opt.o.free.join('、')} 无关：选最省事的取值即可。`)}</p>}
+          {sol && sol.responses.some((q) => { const g = p.responses.find((r) => r.id === q.id)!.goal; const i = q.prediction.pi; return g.kind === 'range' && i && ((g.high !== undefined && i[1] > g.high) || (g.low !== undefined && i[0] < g.low)); }) && <p className="error">{L('At these settings single results will often miss a limit, because the prediction sits close to it. Set a stricter limit to stay on the safe side.', '在这些条件下，单次结果常会超出限制，因为预测值紧贴界限。要留余地，请把限制设得更严。')}</p>}
+          {sols.length > 0 && (
+            <p className="small">
+              {L('Confirm before you rely on it: new runs at these settings should give results within the interval.', '使用之前请先验证：在这些条件下的新试验，结果应落在区间内。')}{' '}
+              <button type="button" className="btn small" onClick={confirm}>
+                {L('Add 4 confirmation runs', '追加 4 次验证试验')}
+              </button>
+            </p>
+          )}
+          {confirmations(p).some((c) => c.responses.length) && (
+            <ul className="notes">
+              {confirmations(p).filter((c) => c.responses.length).map((c, i) => (
+                <li key={i} className={c.responses.some((q) => q.inside === false) ? 'warn' : ''}>
+                  <span>{confirmationText({ ...p, runs: p.runs.filter((r) => r.type !== 'confirm' || c.runs.includes(r.order)) }, getLang())}</span>
+                </li>
+              ))}
+            </ul>
+          )}
 
           <h3>{L('Try settings', '试算任意条件')}</h3>
           <div className="design-opts" style={{ marginTop: 0, alignItems: 'flex-start' }}>

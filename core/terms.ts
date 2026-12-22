@@ -90,6 +90,7 @@ export function codeRun(factors: Factor[], r: Pick<Run, 'x'>): number[] {
       if (i < 0) throw new UserError(`“${v}” is not a level of ${f.name}.`, `“${v}”不是 ${f.name} 的水平。`);
       return i;
     }
+    if (v === '' || !Number.isFinite(Number(v))) throw new UserError(`“${v}” is not a number, but ${f.name} is a numeric factor.`, `${f.name} 是数值因素，“${v}”不是数字。`);
     return (Number(v) - (f.low + f.high) / 2) / ((f.high - f.low) / 2);
   });
 }

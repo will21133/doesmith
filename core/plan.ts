@@ -1,7 +1,7 @@
 // From factors and a design to a run sheet, and advice on which design to choose.
 import { UserError, newId, type Design, type Factor, type Project, type Run } from './model.ts';
-import { aliases, arraysFor, BBD_CENTER, CCD_CUBE, ccdAlpha, decode, fraction, fractionSizes, generate, modelTerms, type DesignSpec, type Point } from './design.ts';
-import { designMatrix } from './terms.ts';
+import { aliases, arraysFor, BBD_CENTER, CCD_CUBE, ccdAlpha, decode, defaultFraction, fraction, fractionSizes, generate, modelTerms, type DesignSpec, type Point } from './design.ts';
+import { codeRun, designMatrix } from './terms.ts';
 import { rng, shuffle } from './random.ts';
 
 export function checkFactors(factors: Factor[]) {
@@ -33,14 +33,104 @@ export const asNumbers = (f: Factor): Factor => (f.type === 'categorical' && f.l
 
 const tidy = (v: number) => Number(v.toPrecision(10));
 
-export function makeRuns(given: Factor[], d: Design): { factors: Factor[]; runs: Run[] } {
+export function makeRuns(given: Factor[], d0: Design): { factors: Factor[]; runs: Run[]; design: Design } {
   const factors = given.map(asNumbers);
   checkFactors(factors);
+  const d = complete(factors, d0);
   const usesLevels = d.kind === 'full' || d.kind === 'array';
   const fs = factors.map((f) => (usesLevels ? normalise(f) : f.type === 'numeric' ? { ...f, levels: [] } : f));
   const pts = generate(fs, d as DesignSpec);
   const runs = toRuns(fs, pts, d.seed);
-  return { factors: d.kind === 'array' ? fs.map(asCategories) : fs, runs };
+  return { factors: d.kind === 'array' ? fs.map(asCategories) : fs, runs, design: d };
+}
+
+/** Write down what was left to defaults, so that the project says exactly which design it holds. */
+function complete(factors: Factor[], d: Design): Design {
+  const k = factors.length;
+  if (d.kind === 'fractional') {
+    const runs = d.runs ?? defaultFraction(k);
+    return runs === 1 << k ? { ...d, kind: 'full', runs: undefined } : { ...d, runs };
+  }
+  if (d.kind === 'array' && !d.array) return { ...d, array: arraysFor(factors.map((f) => f.levels.length || 2))[0]?.info.id };
+  return d;
+}
+
+// ---------- More runs for an experiment that has begun ----------
+
+export type Extra = 'center' | 'axial' | 'foldover' | 'confirm';
+/** Runs to add after the existing ones. All but confirmation runs form a new block, because they are made later. */
+export function addRuns(p: Project, what: Extra, o: { count?: number; settings?: Record<string, number | string>; alpha?: number; seed?: number } = {}): Run[] {
+  if (!p.runs.length) throw new UserError('Create a design first.', '请先生成设计。');
+  const F = p.factors;
+  const last = Math.max(...p.runs.map((r) => r.order));
+  const std = Math.max(...p.runs.map((r) => r.std));
+  const block = Math.max(...p.runs.map((r) => r.block)) + 1;
+  const base = p.runs.filter((r) => r.type !== 'confirm');
+  const make = (x: number[][], type: Run['type'], b: number): Run[] => {
+    const seq = shuffle(x.map((_, i) => i), rng(o.seed ?? last * 7 + 1));
+    const at = new Map(seq.map((i, k) => [i, k + 1]));
+    return x.map((c, i): Run => ({ id: newId(), std: std + i + 1, order: last + at.get(i)!, block: b, type, x: Object.fromEntries(F.map((f, j) => [f.id, f.type === 'categorical' ? f.levels[c[j]] : tidy(decode(f, c[j]))])) })).sort((a, b2) => a.order - b2.order);
+  };
+  const count = o.count ?? (what === 'confirm' ? 4 : 3);
+  if (what === 'confirm') {
+    if (!o.settings) throw new UserError('Say at which settings the confirmation runs are made.', '请说明在什么条件下做验证试验。');
+    const c = codeRun(F, { x: o.settings });
+    return make(Array.from({ length: count }, () => c), 'confirm', p.runs[p.runs.length - 1].block);
+  }
+  if (what === 'center') {
+    if (F.some((f) => f.type !== 'numeric')) throw new UserError('Centre points can be added when all factors are numeric.', '所有因素都是数值时才能追加中心点。');
+    return make(Array.from({ length: count }, () => F.map(() => 0)), 'center', block);
+  }
+  const coded = base.map((r) => codeRun(F, r));
+  if (what === 'axial') {
+    if (F.some((f) => f.type !== 'numeric')) throw new UserError('Axial runs need numeric factors only.', '轴点只能用于数值因素。');
+    if (base.some((r) => r.type === 'axial')) throw new UserError('This design already has axial runs.', '这个设计已经有轴点。');
+    if (F.length > 8) throw new UserError('Too many factors: optimise the few that matter in a new design.', '因素太多：请另做一个只含重要因素的设计来优化。');
+    const a = o.alpha ?? 1;
+    const pts = F.flatMap((_, i) => [-a, a].map((s) => F.map((_2, j) => (j === i ? s : 0))));
+    const mid = Array.from({ length: count }, () => F.map(() => 0));
+    return make([...pts, ...mid], 'axial', block).map((r) => (F.every((f) => Math.abs(Number(r.x[f.id]) - (f.low + f.high) / 2) < 1e-9) ? { ...r, type: 'center' as const } : r));
+  }
+  // Fold-over: every run with all signs reversed separates main effects from two-factor interactions
+  if (!['fractional', 'pb'].includes(p.design?.kind ?? '')) throw new UserError('Fold-over runs belong to a fractional factorial or Plackett–Burman design.', '折叠试验只适用于部分析因设计或 Plackett–Burman 设计。');
+  const twoLevel = coded.filter((_, i) => base[i].type === 'factorial' && base[i].block === 0);
+  return make(twoLevel.map((c) => c.map((v, i) => (F[i].type === 'categorical' ? F[i].levels.length - 1 - v : -v))), 'factorial', block);
+}
+
+// ---------- A filled-in run sheet ----------
+
+/** Results from a table that is this project's own run sheet: null when it is not. */
+export function fillFromTable(p: Project, columns: { name: string; values: (number | string | null)[] }[]): { cells: { response: string; run: string; value: number | null }[]; responses: string[]; runs: number } | null {
+  if (!p.runs.length) return null;
+  const plain = (s: string) => s.replace(/\s*[([（][^)\]）]*[)\]）]\s*$/, '').trim().toLowerCase();
+  const col = (n: string) => columns.find((c) => c.name.trim() === n) ?? columns.find((c) => plain(c.name) === n.trim().toLowerCase());
+  const run = columns.find((c) => /^(run|次序|试验次序|run order)$/i.test(c.name.trim()));
+  const fc = p.factors.map((f) => col(f.name));
+  if (!run || fc.some((c) => !c)) return null;
+  const rows: { i: number; id: string }[] = [];
+  for (let i = 0; i < run.values.length; i++) {
+    const n = Number(String(run.values[i] ?? '').match(/^\s*(\d+)/)?.[1] ?? NaN);
+    const r = p.runs.find((q) => q.order === n);
+    if (!r) continue;
+    const same = p.factors.every((f, j) => {
+      const v = fc[j]!.values[i];
+      return f.type === 'categorical' ? String(v).trim() === String(r.x[f.id]) : Math.abs(Number(v) - Number(r.x[f.id])) <= 1e-4 * Math.max(1e-9, f.high - f.low);
+    });
+    if (!same) return null;
+    rows.push({ i, id: r.id });
+  }
+  if (rows.length < Math.min(2, p.runs.length)) return null;
+  const cells: { response: string; run: string; value: number | null }[] = [];
+  const responses: string[] = [];
+  for (const q of p.responses) {
+    const c = col(q.name);
+    if (!c) continue;
+    const got = rows.filter((r) => typeof c.values[r.i] === 'number');
+    if (!got.length) continue;
+    responses.push(q.name);
+    for (const r of got) cells.push({ response: q.id, run: r.id, value: c.values[r.i] as number });
+  }
+  return { cells, responses, runs: rows.length };
 }
 
 export function toRuns(fs: Factor[], pts: Point[], seed: number): Run[] {
@@ -86,7 +176,7 @@ export function options(given: Factor[], goal: 'screen' | 'optimise' | 'compare'
       add({ kind: 'ccd', alpha: 'rotatable', centerPoints: k === 2 ? 5 : 6 }, ['Central composite, rotatable', '中心复合设计（可旋转）'], [`Five settings per factor; the axial runs go beyond your range (to ±${ccdAlpha(k, 'rotatable').toFixed(2)} in coded units), so check that they are feasible.`, `每个因素 5 个水平；轴点会超出你的范围（编码 ±${ccdAlpha(k, 'rotatable').toFixed(2)}），请确认可以实施。`]);
       add({ kind: 'ccd', alpha: 'face', centerPoints: k === 2 ? 5 : 6 }, ['Central composite, face-centred', '中心复合设计（面心）'], ['Three settings per factor and never outside your range.', '每个因素 3 个水平，不会超出你的范围。']);
     }
-    add({ kind: 'optimal', model: 'quadratic' }, ['D-optimal, quadratic model', 'D-最优设计（二次模型）'], ['Works with categories, and you can choose the number of runs.', '可以包含分类因素，试验次数可以自己定。']);
+    add({ kind: 'optimal', model: 'quadratic' }, ['D-optimal, quadratic model', 'D-最优设计（二次模型）'], ['Works with categories, and you can choose the number of runs. Includes a few extra points to check the model and repeats to measure error.', '可以包含分类因素，试验次数可以自己定；含少量用于检验模型的附加点和重复点。']);
   } else if (goal === 'screen') {
     if (two)
       for (const n of fractionSizes(k)) {
@@ -125,7 +215,8 @@ export interface DesignInfo {
   aliases?: { effect: string; with: string[] }[];
   alpha?: number;
 }
-export function designInfo(p: Pick<Project, 'factors' | 'design' | 'runs'>, model: 'linear' | '2fi' | 'quadratic'): DesignInfo {
+export function designInfo(q: Pick<Project, 'factors' | 'design' | 'runs'>, model: 'linear' | '2fi' | 'quadratic'): DesignInfo {
+  const p = { ...q, runs: q.runs.filter((r) => r.type !== 'confirm') };
   const d = p.design;
   const terms = modelTerms(p.factors, model);
   const coefficients = designMatrix(p.factors, terms, [p.factors.map(() => 0)]).c;

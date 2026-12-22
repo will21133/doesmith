@@ -206,6 +206,14 @@ test('optimum: inside the region it is the stationary point; limits, targets and
   const t = { ...p, responses: [{ ...p.responses[0], goal: { kind: 'target' as const, target: 55, low: 53, high: 57, weight: 1, importance: 3 } }] };
   near(A.optimize(t).solutions[0].responses[0].prediction.mean, 55, 'target', 1e-3);
   assert.throws(() => A.optimize({ ...p, responses: [{ ...p.responses[0], goal: { ...p.responses[0].goal, kind: 'none' } }] }), /Choose a goal/);
+  // A result left out no longer sets the scale of the goal
+  const wrong = { ...p, runs: p.runs.map((r, i) => (i === 0 ? { ...r, excluded: true } : r)), responses: [{ ...p.responses[0], values: { ...p.responses[0].values, r0: 999 } }] };
+  assert.ok(A.goalLimits(wrong, wrong.responses[0])[1] < 100);
+  // A factor that is in no model is reported as free instead of getting random values
+  const less = { ...p, responses: [{ ...p.responses[0], terms: ['A', 'A^2'] }] };
+  const o2 = A.optimize(less);
+  assert.deepEqual(o2.free, ['B', 'C']);
+  assert.equal(o2.solutions.length, 1);
 });
 
 test('contours: a circle is one closed line at the right place', () => {

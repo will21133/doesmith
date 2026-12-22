@@ -2,7 +2,7 @@
 // stationary point of a quadratic surface, and curves for plots.
 import { UserError, type Factor, type Goal, type Project, type Response } from './model.ts';
 import { eigenSym, inverse, mat, matVec } from './linalg.ts';
-import { LETTERS, order, termId } from './terms.ts';
+import { LETTERS, codeRun, order, termId } from './terms.ts';
 import { decode, code } from './design.ts';
 import { fitResponse, predict, predictMean, prepare, type Fit, type Prediction } from './regress.ts';
 import { rng } from './random.ts';
@@ -96,7 +96,8 @@ export function desirability(g: Goal, y: number, lo: number, hi: number): number
   const H = g.high ?? hi;
   const w = g.weight;
   if (g.kind === 'none') return 1;
-  if (g.kind === 'range') return y >= L && y <= H ? 1 : 0;
+  // A range may be open on one side
+  if (g.kind === 'range') return y >= (g.low ?? -Infinity) && y <= (g.high ?? Infinity) ? 1 : 0;
   if (g.kind === 'max') return y <= L ? 0 : y >= H ? 1 : ((y - L) / (H - L)) ** w;
   if (g.kind === 'min') return y >= H ? 0 : y <= L ? 1 : ((H - y) / (H - L)) ** w;
   const T = g.target ?? (L + H) / 2;
@@ -111,15 +112,32 @@ export interface Solution {
   desirability: number;
   responses: { id: string; name: string; prediction: Prediction; desirability: number }[];
 }
+/** A goal that cannot work, in words; null when it is fine. */
+export function goalProblem(r: Pick<Response, 'name' | 'goal'>, lo: number, hi: number): UserError | null {
+  const g = r.goal;
+  if (g.kind === 'none') return null;
+  if (g.kind === 'range' && (g.low === undefined || g.high === undefined)) return null;
+  const L = g.low ?? lo;
+  const H = g.high ?? hi;
+  if (L >= H) return new UserError(`${r.name}: the lower limit (${L}) must be below the upper limit (${H}).`, `${r.name}：下限（${L}）必须小于上限（${H}）。`);
+  if (g.kind === 'target' && g.target !== undefined && (g.target < L || g.target > H)) return new UserError(`${r.name}: the target ${g.target} lies outside the limits ${L}–${H}.`, `${r.name}：目标值 ${g.target} 不在范围 ${L}–${H} 之内。`);
+  return null;
+}
+
 export interface Optimum {
+  /** Factors that no model used here depends on: their setting is free */
+  free: string[];
+  /** Factors whose permitted settings reach beyond the experiment */
+  beyond: string[];
   solutions: Solution[];
   /** Best run actually measured, by the same criterion */
   bestRun: { order: number; desirability: number; values: { name: string; value: number }[] } | null;
   fits: Map<string, Fit>;
 }
 
-export function goalLimits(r: Response): [number, number] {
-  const v = Object.values(r.values).filter((x): x is number => x !== null);
+/** Range of the results used in the analysis: the default limits of a goal. */
+export function goalLimits(p: Pick<Project, 'runs'>, r: Response): [number, number] {
+  const v = p.runs.filter((q) => !q.excluded && q.type !== 'confirm').map((q) => r.values[q.id]).filter((x): x is number => typeof x === 'number');
   return v.length ? [Math.min(...v), Math.max(...v)] : [0, 1];
 }
 
@@ -131,9 +149,8 @@ export function optimize(p: Project, count = 5): Optimum {
     const f = fitResponse(p, r);
     if (!f.terms.length) throw new UserError(`The model of ${r.name} has no terms, so its settings do not matter.`, `${r.name} 的模型里没有任何项，设置不影响结果。`);
     fits.set(r.id, f);
-    const g = r.goal;
-    const [lo, hi] = goalLimits(r);
-    if ((g.low ?? lo) >= (g.high ?? hi)) throw new UserError(`The lower limit of ${r.name} must be below its upper limit.`, `${r.name} 的下限必须小于上限。`);
+    const bad = goalProblem(r, ...goalLimits(p, r));
+    if (bad) throw bad;
   }
   const F = p.factors;
   // Allowed settings in coded units; categories and listed settings are tried one by one
@@ -152,7 +169,7 @@ export function optimize(p: Project, count = 5): Optimum {
     const all = f.levels.map((_, i) => i);
     return fix !== undefined ? all.filter((i) => String(f.levels[i]) === String(fix)) : all;
   });
-  const lims = new Map(used.map((r) => [r.id, goalLimits(r)]));
+  const lims = new Map(used.map((r) => [r.id, goalLimits(p, r)]));
   const total = (x: number[]) => {
     let s = 0;
     let w = 0;
@@ -174,8 +191,8 @@ export function optimize(p: Project, count = 5): Optimum {
       const g = r.goal;
       const L = g.low ?? lo;
       const H = g.high ?? hi;
-      const span = H - L;
-      const T = g.kind === 'max' ? H : g.kind === 'min' ? L : g.kind === 'target' ? (g.target ?? (L + H) / 2) : Math.min(H, Math.max(L, y));
+      const span = g.kind === 'range' ? hi - lo || 1 : H - L;
+      const T = g.kind === 'max' ? H : g.kind === 'min' ? L : g.kind === 'target' ? (g.target ?? (L + H) / 2) : Math.min(g.high ?? Infinity, Math.max(g.low ?? -Infinity, y));
       const over = g.kind === 'max' ? Math.max(0, T - y) : g.kind === 'min' ? Math.max(0, y - T) : Math.abs(y - T);
       s -= (g.importance * over) / span;
       // Beyond the ideal limit more is still slightly better
@@ -185,16 +202,17 @@ export function optimize(p: Project, count = 5): Optimum {
     return s;
   };
   const score = (x: number[]) => total(x) * 1000 + guide(x);
+  const matters = F.map((_, i) => [...fits.values()].some((f) => f.terms.some((t) => t[i])));
   let combos: (number | null)[][] = [[]];
-  for (const d of discrete) combos = combos.flatMap((c) => (d ? d.map((v) => [...c, v]) : [[...c, null]]));
+  discrete.forEach((d, i) => (combos = combos.flatMap((c) => (d ? (matters[i] ? d : d.slice(0, 1)).map((v) => [...c, v]) : [[...c, null]]))));
   if (combos.length > 400) throw new UserError('Too many combinations of categories to search.', '分类因素的组合太多，无法搜索。');
-  const free = F.map((f, i) => (f.type !== 'categorical' && range[i][1] > range[i][0] ? i : -1)).filter((i) => i >= 0);
+  const free = F.map((f, i) => (matters[i] && f.type !== 'categorical' && range[i][1] > range[i][0] ? i : -1)).filter((i) => i >= 0);
   const rand = rng(11);
   const found: { x: number[]; d: number; s: number }[] = [];
   const starts = Math.max(4, Math.ceil((free.length ? 18 : 1) / combos.length));
   for (const c of combos)
     for (let s = 0; s < (free.length ? starts : 1); s++) {
-      const x = F.map((_, i) => (c[i] !== null ? c[i]! : s === 0 ? (range[i][0] + range[i][1]) / 2 : range[i][0] + rand() * (range[i][1] - range[i][0])));
+      const x = F.map((_, i) => (c[i] !== null ? c[i]! : s === 0 || !matters[i] ? (range[i][0] + range[i][1]) / 2 : range[i][0] + rand() * (range[i][1] - range[i][0])));
       let best = score(x);
       // Pattern search: robust for the small, bounded and possibly flat problems here
       let step = 0.5;
@@ -234,7 +252,7 @@ export function optimize(p: Project, count = 5): Optimum {
   }
   let bestRun: Optimum['bestRun'] = null;
   for (const run of p.runs) {
-    if (run.excluded || used.some((r) => typeof r.values[run.id] !== 'number')) continue;
+    if (run.excluded || run.type === 'confirm' || used.some((r) => typeof r.values[run.id] !== 'number')) continue;
     let s = 0;
     let w = 0;
     for (const r of used) {
@@ -245,7 +263,7 @@ export function optimize(p: Project, count = 5): Optimum {
     const d = Math.exp(s / w);
     if (!bestRun || d > bestRun.desirability) bestRun = { order: run.order, desirability: d < 1e-50 ? 0 : d, values: used.map((r) => ({ name: r.name, value: r.values[run.id]! })) };
   }
-  return { solutions, bestRun, fits };
+  return { solutions, bestRun, fits, free: F.filter((_, i) => !matters[i]).map((f) => f.name), beyond: F.filter((f, i) => matters[i] && f.type === 'numeric' && (range[i][0] < -1 - 1e-9 || range[i][1] > 1 + 1e-9)).map((f) => f.name) };
 }
 
 // ---------- Curves for plots ----------
@@ -340,3 +358,34 @@ export function contour(z: number[][], level: number): [number, number][][] {
 }
 
 export const factorAt = (f: Fit, t: string) => f.terms.findIndex((x) => termId(x) === t);
+
+// ---------- Confirmation runs ----------
+
+export interface Confirmation {
+  settings: Record<string, number | string>;
+  runs: number[];
+  responses: { name: string; values: number[]; mean: number; predicted: number; /** Interval for the mean of this many runs */ interval: [number, number] | null; inside: boolean | null }[];
+}
+/** Confirmation runs grouped by settings, against what the models predict there. */
+export function confirmations(p: Project): Confirmation[] {
+  const by = new Map<string, typeof p.runs>();
+  for (const r of p.runs) if (r.type === 'confirm' && !r.excluded) {
+    const k = p.factors.map((f) => r.x[f.id]).join('|');
+    by.set(k, [...(by.get(k) ?? []), r]);
+  }
+  return [...by.values()].map((runs) => ({
+    settings: Object.fromEntries(p.factors.map((f) => [f.name, runs[0].x[f.id]])),
+    runs: runs.map((r) => r.order),
+    responses: p.responses.flatMap((r) => {
+      const values = runs.map((q) => r.values[q.id]).filter((v): v is number => typeof v === 'number');
+      if (!values.length) return [];
+      try {
+        const q = predict(fitResponse(p, r), p.factors, codeRun(p.factors, runs[0]), 0.95, values.length);
+        const mean = values.reduce((a, b) => a + b, 0) / values.length;
+        return [{ name: r.name, values, mean, predicted: q.mean, interval: q.pi, inside: q.pi ? mean >= q.pi[0] && mean <= q.pi[1] : null }];
+      } catch {
+        return [];
+      }
+    }),
+  }));
+}
