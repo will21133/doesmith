@@ -129,7 +129,8 @@ export function writeDocx(blocks: Block[], lang: Lang): Buffer {
       const len = Array.from({ length: cols }, (_, c) => Math.max(3, ...b.rows.map((r) => Math.min(34, [...(r[c] ?? '')].reduce((n, ch) => n + (ch > '\u2fff' ? 2 : 1), 0)))) + 1.5);
       const need = len.map((n) => n * 100);
       const total = need.reduce((x, y) => x + y, 0);
-      const k = Math.min(1, 9070 / total);
+      // Up to half as wide again when there is room, so that columns do not touch
+      const k = Math.min(1.5, 9070 / total);
       const w = need.map((n) => Math.round(n * k));
       const line = (side: string) => `<w:${side} w:val="single" w:sz="8" w:space="0" w:color="222222"/>`;
       const isNum = Array.from({ length: cols }, (_, c) => c > 0 && b.rows.slice(1).every((r) => !r[c] || /^[−<>.\d[\s–]/.test(r[c])));
