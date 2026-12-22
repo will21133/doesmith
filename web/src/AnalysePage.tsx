@@ -10,6 +10,7 @@ import { NumberInput, Segmented, Select, toast } from './ui.tsx';
 import type { Ctx } from './Workspace.tsx';
 import { Figure } from './charts.tsx';
 import * as G from './figures.tsx';
+import { FollowUpDialog } from './FollowUp.tsx';
 import { Notes, TableView, TextBlock } from './parts.tsx';
 
 type Tab = 'range' | 'anova' | 'plots' | 'checks';
@@ -228,6 +229,13 @@ function Anova({ ctx, r, f }: { ctx: Ctx; r: Response; f: Fit }) {
       </div>
       {unused > 0 && <p className="muted small">{L(`Fitted to ${f.n} runs. Not used: ${unused} (left out, confirmation runs, or no result).`, `用 ${f.n} 次试验拟合；另有 ${unused} 次未使用（已剔除、验证试验或没有结果）。`)}</p>}
       <Notes list={advice(p, r, f)} />
+      {['full', 'fractional', 'pb', 'array'].includes(p.design?.kind ?? '') && p.factors.length > 2 && (
+        <p>
+          <button type="button" className="btn small" onClick={() => ctx.dialog(<FollowUpDialog ctx={ctx} onClose={() => ctx.dialog(null)} />)}>
+            {L('Next experiment with the factors that matter…', '用重要的因素做后续试验……')}
+          </button>
+        </p>
+      )}
       <TableView x={anovaTable(p, r, f, lang)} cls={(row, j) => (j === 5 || j === 0 ? (row[5] && row[5] !== '–' && !row[0].startsWith('  ') ? (row[5].startsWith('<') || Number(row[5]) < p.alphaLevel ? 'sig' : Number(row[5]) > 0.1 ? 'weak-p' : '') : '') : '')} />
       {l && (
         <div className="figures" style={{ marginTop: 14 }}>

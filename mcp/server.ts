@@ -5,11 +5,12 @@ import { z } from 'zod';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, isAbsolute } from 'node:path';
 import { APP_VERSION, UserError, designSchema, emptyProject, findResponse, goalSchema, newId, responseSchema, type Design, type Factor, type Goal, type Project, type Response } from '../core/model.ts';
-import { addRuns, asNumbers, checkFactors, designInfo, fillFromTable, fromTable, makeRuns, options, type Extra } from '../core/plan.ts';
+import { addRuns, asNumbers, checkFactors, designInfo, fillFromTable, followUp, fromTable, makeRuns, options, type Extra } from '../core/plan.ts';
 import { ARRAYS, decode } from '../core/design.ts';
-import { backwardSelect, boxCox, defaultModel, fitResponse, lenth, modelSummary, predict, termsOf, type Fit } from '../core/regress.ts';
+import { activeFactors, backwardSelect, boxCox, defaultModel, fitResponse, lenth, modelSummary, predict, termsOf, type Fit } from '../core/regress.ts';
+import { power, repeatsNeeded } from '../core/power.ts';
 import { modelTerms } from '../core/design.ts';
-import { canonical, confirmations, goalLimits, goalProblem, optimize, rangeAnalysis } from '../core/analysis.ts';
+import { canonical, confirmations, goalLimits, goalProblem, optimize, rangeAnalysis, windows } from '../core/analysis.ts';
 import { LETTERS, codeRun, parseTerm, termId, termName, withHierarchy } from '../core/terms.ts';
 import { advice, codingNote, confirmationText, designName, equations, methodsText, resultText, tables, type Table } from '../core/report.ts';
 import { Store } from '../app/store.ts';
@@ -25,8 +26,8 @@ export function createMcpServer(store: Store): McpServer {
     { name: 'doesmith', version: APP_VERSION },
     {
       instructions: `DOEsmith plans and analyses designed experiments, like Design-Expert or the DOE part of Minitab: factorial and fractional factorial, Plackett–Burman, orthogonal arrays (Taguchi, L4–L27), Box–Behnken, central composite and D-optimal designs; ANOVA, response surfaces and optimisation of one or several responses.
-Before the experiment: ask what can be varied (factors with feasible low and high settings, units, or categories), what is measured (responses), the aim, and how many runs are affordable → suggest_designs → create_project → create_design → export the run sheet. The person then does the runs in the random order given.
-After the experiment: enter_results (or import_runs for a finished table) → model_summary → fit_model (and reduce_model) → check the warnings → optimize → suggest confirmation runs at the optimum → report or export.
+Before the experiment: ask what can be varied (factors with feasible low and high settings, units, or categories), what is measured (responses), the aim, and how many runs are affordable → suggest_designs → create_project → create_design → power (is it large enough?) → export the run sheet. The person then does the runs in the random order given.
+After the experiment: enter_results (or import_runs for a finished table) → model_summary → fit_model (and reduce_model) → check the warnings → optimize → suggest confirmation runs at the optimum → report or export. After screening, follow_up starts the next experiment with the factors that matter.
 Never invent results: only enter values the person gives you. Factors are lettered A, B, C … (I is skipped) in the order of the project; terms are written A, AB, A^2.
 Good practice: extreme settings must be safe and feasible, also in combination; keep the random order; centre points or repeats are needed to test lack of fit; predictions outside the studied range are guesses; an optimum is a prediction until confirmed by new runs. In resolution III and IV fractions some effects are mixed up (aliased): say so.`,
     },
@@ -145,13 +146,13 @@ Good practice: extreme settings must be safe and feasible, also in combination; 
     'create_project',
     {
       description: 'Create a project with its factors and responses. Then create_design (a new experiment) or import_runs (results that exist already).',
-      inputSchema: { name: z.string().min(1).max(200), factors: z.array(factorIn).max(24).optional(), responses: z.array(z.object({ name: z.string().min(1).max(100), unit: z.string().max(40).optional() })).max(30).optional(), notes: z.string().max(5000).optional() },
+      inputSchema: { name: z.string().min(1).max(200), factors: z.array(factorIn).max(24).optional(), responses: z.array(z.object({ name: z.string().min(1).max(100), unit: z.string().max(40).optional() })).max(30).optional(), held_constant: z.string().max(2000).optional().describe('What is kept the same in all runs, in words; appears in the report'), notes: z.string().max(5000).optional() },
     },
-    wrap(({ name, factors, responses, notes }: { name: string; factors?: FactorIn[]; responses?: { name: string; unit?: string }[]; notes?: string }) => {
+    wrap(({ name, factors, responses, held_constant, notes }: { name: string; factors?: FactorIn[]; responses?: { name: string; unit?: string }[]; held_constant?: string; notes?: string }) => {
       if (store.list().some((x) => x.name === name)) throw new UserError(`A project named “${name}” already exists. Use it, or choose another name.`);
       const list = (factors ?? []).map(toFactor);
       if (list.length) checkFactors(list);
-      const p = { ...emptyProject(name), factors: list, responses: (responses ?? [{ name: 'Response 1' }]).map((r) => responseSchema.parse({ id: newId(), name: r.name, unit: r.unit ?? '' })), notes: notes ?? '' };
+      const p = { ...emptyProject(name), factors: list, responses: (responses ?? [{ name: 'Response 1' }]).map((r) => responseSchema.parse({ id: newId(), name: r.name, unit: r.unit ?? '' })), notes: notes ?? '', constants: held_constant ?? '' };
       const id = store.create(p);
       return { id, name, factors: factorsOut(p), responses: p.responses.map(unitName) };
     }),
@@ -203,6 +204,56 @@ kind: full (all combinations), fractional (two-level fraction, needs runs), pb (
         ],
         run_sheet: sheet(next),
       };
+    }),
+  );
+
+  server.registerTool(
+    'power',
+    {
+      description: 'Before the runs are made: the chance that the design of a project finds an effect of a given size (power), and the smallest effect it finds with 80% power. Ask the person for the smallest change of the response that matters (low to high setting) and for the usual scatter between repeated runs (standard deviation). The values are saved and mentioned in the report.',
+      inputSchema: { project, smallest_change: z.number().positive(), noise_sd: z.number().positive() },
+    },
+    wrap((a: { project: string; smallest_change: number; noise_sd: number }) => {
+      const { id, p: p0 } = open(a.project);
+      if (!p0.runs.length) throw new UserError('Create a design first.');
+      const p = store.change(id, { set: { power: { signal: a.smallest_change, noise: a.noise_sd } } }).project;
+      const ratio = a.smallest_change / a.noise_sd;
+      const w = power(p.factors, p.runs, defaultModel(p), ratio, { alpha: p.alphaLevel });
+      if (!w) return { power: null, note: 'No degrees of freedom for error with the usual model: nothing can be tested. Add repeats or centre points.' };
+      const main = w.worst.find((x) => x.kind === 'main');
+      const more = main && main.power < 0.8 && p.design ? repeatsNeeded(p.factors.map(asNumbers), p.design, defaultModel(p), ratio) : null;
+      return {
+        runs: p.runs.length,
+        model: w.model,
+        df_error: w.dfError,
+        weakest_of_each_kind: w.worst.map((x) => ({ kind: x.kind, power: r4(x.power), smallest_change_found_with_80_percent_power: r4(x.detect * a.noise_sd) })),
+        meaning: 'Change of the response from the low to the high setting; for squared terms from the middle to the edge; for categories between two of them.',
+        ...(main && main.power < 0.8 ? { advice: more ? `${more.replicates} replicates (${more.runs} runs) give 80% power for main effects.` : 'Widen the factor ranges, reduce the scatter, or choose a larger design.' } : {}),
+      };
+    }),
+  );
+
+  server.registerTool(
+    'follow_up',
+    {
+      description: 'Start the next experiment from a finished one, for example after screening: a new project with the factors that matter; the others are held at a setting that is recorded and reported. Responses with units and goals are copied. Then create_design (usually ccd or bbd for 2–4 factors).',
+      inputSchema: { project, keep: z.array(z.string()).min(1).optional().describe('Factor names; default: those with significant terms'), hold: z.record(z.string(), z.union([z.number(), z.string()])).describe('Setting of every other factor, by name. Settle these with the person'), name: z.string().max(200).optional() },
+    },
+    wrap((a: { project: string; keep?: string[]; hold: Record<string, number | string>; name?: string }) => {
+      const { p } = open(a.project);
+      const find = (n: string) => {
+        const f = p.factors.find((x) => x.name === n) ?? p.factors.find((x) => x.name.toLowerCase() === n.trim().toLowerCase());
+        if (!f) throw new UserError(`No factor named “${n}”. Factors: ${p.factors.map((x) => x.name).join(', ')}.`);
+        return f;
+      };
+      const keep = a.keep ? a.keep.map((n) => find(n).id) : activeFactors(p);
+      if (!keep.length) throw new UserError('No factor is significant. Name the factors to keep.');
+      const held = Object.fromEntries(Object.entries(a.hold).map(([n, v]) => [find(n).id, v]));
+      const x = followUp(p, keep, held);
+      let name = a.name ?? `${p.name}, next step`;
+      for (let k = 2; store.list().some((q) => q.name === name); k++) name = `${a.name ?? `${p.name}, next step`} ${k}`;
+      const next = { ...emptyProject(name), ...x };
+      return { id: store.create(next), name, factors: factorsOut(next), held_constant: next.constants, next: 'create_design' };
     }),
   );
 
@@ -451,6 +502,7 @@ kind: full (all combinations), fractional (two-level fraction, needs runs), pb (
         ...(o.free.length ? { no_effect: `The models do not depend on ${o.free.join(', ')}; the value shown is arbitrary. Choose what is cheapest.` } : {}),
         ...(edge.length ? { on_the_limit: edge } : {}),
         solutions: o.solutions.map((s) => ({ settings: Object.fromEntries(p.factors.map((f) => [unitName(f), typeof s.x[f.id] === 'number' ? r4(s.x[f.id] as number) : s.x[f.id]])), desirability: r4(s.desirability), predicted: s.responses.map((q) => ({ response: q.name, mean: r4(q.prediction.mean), pi_95: q.prediction.pi?.map(r4) ?? null, desirability: r4(q.desirability) })) })),
+        ...(o.solutions[0] && windows(p, o.fits, o.solutions[0].coded).length ? { operating_window: { meaning: 'How far each factor can move, the others kept at the recommended settings, while the limits set for the responses are met', factors: windows(p, o.fits, o.solutions[0].coded).map((q) => ({ factor: q.factor, on_average: q.average.map(r4), for_95_percent_of_single_runs: q.safe?.map(r4) ?? 'nowhere: the prediction is too close to a limit' })) } } : {}),
         best_run_so_far: o.bestRun ? { run: o.bestRun.order, desirability: r4(o.bestRun.desirability), results: o.bestRun.values } : undefined,
         stationary_points: p.responses.filter((r) => o.fits.has(r.id)).map((r) => ({ r, c: canonical(o.fits.get(r.id)!, p.factors) })).filter((x) => x.c).map(({ r, c }) => ({ response: r.name, kind: c!.kind, settings: Object.fromEntries(p.factors.map((f, i) => [f.name, r4(c!.actual[i])])), value: r4(c!.value), inside_studied_range: c!.inside })),
         ...(p.responses.some((r) => o.fits.has(r.id) && !canonical(o.fits.get(r.id)!, p.factors)) ? { no_stationary_point: 'A response without one has no squared terms for some factor, or categories: its best settings lie at the edge of the region.' } : {}),

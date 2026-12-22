@@ -48,7 +48,7 @@ async function call(name: string, args: Record<string, unknown>) {
 
 test('tools are listed with descriptions', async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 20);
+  assert.equal(tools.length, 22);
   for (const t of tools) assert.ok((t.description ?? '').length > 40, t.name);
   assert.match(client.getInstructions() ?? '', /Never invent results/);
 });
@@ -191,6 +191,17 @@ test('round 1 of user tests: nothing is dropped silently, and the report says on
   assert.match(t, /3 confirmation runs at T 73, t 16: y averaged .* in agreement/);
   assert.match(t, /with 14 runs/, 'confirmation runs are not part of the design');
 
+  // Planning: power, and the next experiment after screening
+  r = await call('power', { project: 'Scr', smallest_change: 2, noise_sd: 1 });
+  assert.equal(r.data.weakest_of_each_kind[0].kind, 'main');
+  assert.ok(r.data.weakest_of_each_kind[0].power > 0.5);
+  assert.match((await call('report', { project: 'Scr' })).text, /% power to detect a main effect of 2/);
+  r = await call('follow_up', { project: 'Scr', hold: { c: 5 } });
+  assert.match(r.text, /Say at which setting/);
+  r = await call('follow_up', { project: 'Scr', keep: ['a', 'b'], hold: { c: 5, d: 5, e: 5, supplier: 'A' } });
+  assert.equal(r.data.held_constant, 'c 5, d 5, e 5, supplier A');
+  assert.deepEqual(r.data.factors.map((f: any) => f.name), ['a', 'b']);
+
   // Limits beyond the experiment are flagged and named afterwards
   r = await call('optimize', { project: 'Seq', limits: { T: { high: 120 } } });
   assert.match(r.data.warning, /go beyond the experiment/);
@@ -204,6 +215,8 @@ test('round 1 of user tests: nothing is dropped silently, and the report says on
   assert.match(r.text, /outside/);
   r = await call('set_responses', { project: 'Seq', response: 'y', goal: 'range', high: 49 });
   assert.equal(r.data.goal.low, undefined);
+  r = await call('optimize', { project: 'Seq', limits: {} });
+  assert.equal(r.data.operating_window.factors.length, 2);
 
   // Imported data: no claim about randomisation; excluded runs with their reason
   await call('exclude_run', { project: 'Import', run: 2, exclude: true, reason: 'power cut' });

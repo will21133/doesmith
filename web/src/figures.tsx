@@ -3,12 +3,12 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server.browser';
 import type { Factor, Project, Response } from '../../core/model.ts';
 import { fitResponse, lenth, predictMean, type Fit } from '../../core/regress.ts';
-import { profile, rangeAnalysis, surface } from '../../core/analysis.ts';
+import { optimize, overlay, profile, rangeAnalysis, surface } from '../../core/analysis.ts';
 import { decode } from '../../core/design.ts';
 import { codeRun, termDf, termId } from '../../core/terms.ts';
 import { qnorm, qt } from '../../core/dist.ts';
 import { L } from './i18n.ts';
-import { ContourPlot, extent, LinePlot, Pareto, Scatter, SurfacePlot, type Axis } from './charts.tsx';
+import { ContourPlot, OverlayPlot, extent, LinePlot, Pareto, Scatter, SurfacePlot, type Axis } from './charts.tsx';
 
 export const axisName = (x: { name: string; unit: string }) => (x.unit ? `${x.name} (${x.unit})` : x.name);
 
@@ -45,10 +45,9 @@ export function Interaction({ f, factors, a, b, at, r }: { f: Fit; factors: Fact
 
 export const rangeOf = (p: Project, i: number) => Math.min(2, Math.max(1, ...p.runs.map((q) => Math.abs(codeRun(p.factors, q)[i]))));
 
-export function Contour({ p, f, a, b, at, r, mark }: { p: Project; f: Fit; a: number; b: number; at: number[]; r: Response; mark?: number[] | null }) {
-  void r;
+/** Runs that lie in the slice of the design shown in a plot over two factors. */
+function slicePoints(p: Project, a: number, b: number, at: number[]) {
   const F = p.factors;
-  const g = surface(f, F, a, b, at, 41);
   const m = new Map<string, { x: number; y: number; n: number }>();
   for (const q of p.runs) {
     if (q.excluded || q.type === 'confirm') continue;
@@ -61,9 +60,24 @@ export function Contour({ p, f, a, b, at, r, mark }: { p: Project; f: Fit; a: nu
     if (e) e.n++;
     else m.set(k, { x: Number(q.x[F[a].id]), y: Number(q.x[F[b].id]), n: 1 });
   }
+  return [...m.values()];
+}
+
+export function Contour({ p, f, a, b, at, r, mark }: { p: Project; f: Fit; a: number; b: number; at: number[]; r: Response; mark?: number[] | null }) {
+  void r;
+  const F = p.factors;
+  const g = surface(f, F, a, b, at, 41);
+  const points = slicePoints(p, a, b, at);
   const held = heldAt(f, F, at, [a, b]);
   const ax = factorAxis(F[a]);
-  return <ContourPlot g={g} x={held.length && held.join(', ').length < 60 ? { ...ax, label: `${ax.label}   |   ${held.join(', ')}` } : ax} y={factorAxis(F[b])} points={[...m.values()]} mark={mark ? { x: decode(F[a], mark[a]), y: decode(F[b], mark[b]) } : null} />;
+  return <ContourPlot g={g} x={held.length && held.join(', ').length < 60 ? { ...ax, label: `${ax.label}   |   ${held.join(', ')}` } : ax} y={factorAxis(F[b])} points={points} mark={mark ? { x: decode(F[a], mark[a]), y: decode(F[b], mark[b]) } : null} />;
+}
+const LINES = ['#1f4e9c', '#b4531a', '#6b3fa0', '#0d7a6f', '#a3204f', '#5c5c00'];
+export function Overlay({ p, fits, a, b, at, mark }: { p: Project; fits: Map<string, Fit>; a: number; b: number; at: number[]; mark?: number[] | null }) {
+  const F = p.factors;
+  const o = overlay(p, fits, a, b, at);
+  if (!o) return null;
+  return <OverlayPlot o={o} x={factorAxis(F[a])} y={factorAxis(F[b])} points={slicePoints(p, a, b, at)} colors={Object.fromEntries(p.responses.map((r, i) => [r.id, LINES[i % LINES.length]]))} mark={mark ? { x: decode(F[a], mark[a]), y: decode(F[b], mark[b]) } : null} />;
 }
 export function Surface3D({ p, f, a, b, at, r }: { p: Project; f: Fit; a: number; b: number; at: number[]; r: Response }) {
   return <SurfacePlot g={surface(f, p.factors, a, b, at, 25)} x={factorAxis(p.factors[a])} y={factorAxis(p.factors[b])} zLabel={axisName(r)} />;
@@ -179,6 +193,19 @@ export async function reportFigures(p: Project): Promise<{ title: string; data: 
     } catch {
       /* a response that cannot be fitted has no figures */
     }
+  }
+  // Several limits at once: the window where all are met
+  try {
+    const o = optimize(p, 1);
+    const first = p.responses.find((r) => o.fits.has(r.id) && r.goal.kind !== 'none');
+    const pair = first ? topPair(o.fits.get(first.id)!, p.factors) : null;
+    const x = o.solutions[0]?.coded;
+    if (pair && x && overlay(p, o.fits, pair[0], pair[1], x, 5)) {
+      const held = heldAt(o.fits.get(first!.id)!, p.factors, x, pair);
+      out.push({ title: L(`Overlay plot: green where all limits are met, dark green also for 95% of single runs; the cross marks the suggested settings${held.length ? `; ${held.join(', ')}` : ''}`, `叠加图：绿色为所有限制都满足的区域，深绿色为 95% 的单次试验也满足；十字为推荐条件${held.length ? `；${held.join('，')}` : ''}`), ...(await raster(<Overlay p={p} fits={o.fits} a={pair[0]} b={pair[1]} at={x} mark={x} />)) });
+    }
+  } catch {
+    /* no goals */
   }
   return out;
 }

@@ -3,6 +3,7 @@ import { APP_VERSION, type Project, type Response } from './model.ts';
 import { actualEquation, confounding, defaultModel, fitResponse, fitTerms, prepare, lenth, termsOf, type Fit } from './regress.ts';
 import { canonical, confirmations, goalLimits, optimize, rangeAnalysis } from './analysis.ts';
 import { designInfo, foldKind } from './plan.ts';
+import { power } from './power.ts';
 import { ARRAYS, modelTerms } from './design.ts';
 import { LETTERS, order, termId, termName, type Term } from './terms.ts';
 
@@ -216,6 +217,15 @@ export function methodsText(p: Project, lang: Lang): string {
         ? `采用${dn}${res?.resolution ? `（分辨度 ${roman}，生成元 ${res.generators!.join('、')}）` : ''}考察 ${p.factors.length} 个因素：${fl}，共 ${n} 次试验${cp ? `，其中中心点 ${cp} 次` : ''}${nb > 1 ? `，分 ${nb} 个区组` : ''}。试验次序由软件随机给出。`
         : `${art} ${lower}${res?.resolution ? ` of resolution ${roman} (generators ${res.generators!.join(', ')})` : ''} with ${n} runs${cp ? `, ${cp} of them at the centre,` : ''}${nb > 1 ? ` in ${nb} blocks` : ''} was used to study ${p.factors.length} factors: ${fl}. The run order was randomised${nb > 1 ? ' within blocks' : ''}.`,
     );
+  }
+  if (p.constants) out.push(zh ? `其余条件保持不变：${p.constants.replace(/[。.]$/, '')}。` : `Held constant: ${p.constants.replace(/\.$/, '')}.`);
+  if (p.power && !custom) {
+    try {
+      const w = power(p.factors, base.filter((x) => x.block === 0 || nb === (p.design?.blocks ?? 1)), defaultModel(p), p.power.signal / p.power.noise, { alpha: p.alphaLevel })?.worst.find((x) => x.kind === 'main');
+      if (w) out.push(zh ? `按重复试验标准差 ${p.power.noise} 估计，该设计有 ${Math.floor(w.power * 100)}% 的功效发现 ${p.power.signal} 的主效应（α = ${p.alphaLevel}）。` : `Assuming a standard deviation of ${p.power.noise} between repeats, the design had ${Math.floor(w.power * 100)}% power to detect a main effect of ${p.power.signal} (α = ${p.alphaLevel}).`);
+    } catch {
+      /* a design without error degrees of freedom has no power to report */
+    }
   }
   const screen = ['full', 'fractional', 'pb'].includes(p.design?.kind ?? '');
   if (screen && base.some((x) => x.type === 'axial')) out.push(zh ? '随后追加了轴点和中心点（作为新的区组），用来估计弯曲。' : 'Axial and centre runs were added afterwards, as a further block, to estimate curvature.');

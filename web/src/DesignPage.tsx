@@ -5,7 +5,8 @@ import { newFactor, type Design, type Factor } from '../../core/model.ts';
 import { LETTERS } from '../../core/terms.ts';
 import { asNumbers, checkFactors, designInfo, makeRuns, normalise, options } from '../../core/plan.ts';
 import { defaultModel } from '../../core/regress.ts';
-import { designName } from '../../core/report.ts';
+import { power, repeatsNeeded } from '../../core/power.ts';
+import { designName, sig } from '../../core/report.ts';
 import { errText, getLang, L } from './i18n.ts';
 import { Confirm, NumberInput, Segmented, Select, TextInput, toast } from './ui.tsx';
 import type { Ctx } from './Workspace.tsx';
@@ -62,9 +63,9 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
     try {
       const r = makeRuns(draft, { ...design, seed: 1 });
       const q = { factors: r.factors, design, runs: r.runs };
-      return { n: r.runs.length, info: designInfo(q, defaultModel({ ...p, ...q })), err: '', negative: r.runs.some((x) => r.factors.some((f) => f.type === 'numeric' && f.low >= 0 && Number(x.x[f.id]) < 0)), outside: r.runs.some((x) => r.factors.some((f) => f.type === 'numeric' && (Number(x.x[f.id]) < f.low - 1e-9 || Number(x.x[f.id]) > f.high + 1e-9))) };
+      return { n: r.runs.length, plan: r, info: designInfo(q, defaultModel({ ...p, ...q })), err: '', negative: r.runs.some((x) => r.factors.some((f) => f.type === 'numeric' && f.low >= 0 && Number(x.x[f.id]) < 0)), outside: r.runs.some((x) => r.factors.some((f) => f.type === 'numeric' && (Number(x.x[f.id]) < f.low - 1e-9 || Number(x.x[f.id]) > f.high + 1e-9))) };
     } catch (e) {
-      return { n: 0, info: null, err: errText(e), negative: false, outside: false };
+      return { n: 0, plan: null, info: null, err: errText(e), negative: false, outside: false };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(draft.map(shape)), JSON.stringify(design), problem]);
@@ -166,6 +167,10 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
         </button>
         <span className="muted small">{L('Low and high should be as far apart as is safe and sensible: small differences drown in noise.', '低和高在安全合理的前提下应尽量拉开：差别太小会被误差淹没。')}</span>
       </div>
+      <label className="inline-field wide-field" title={L('For your records and the report, for example: humidity 45%, same batch of material.', '供记录和报告使用，例如：湿度 45%，同一批材料。')}>
+        {L('Held constant', '保持不变的条件')}
+        <TextInput value={p.constants} placeholder={L('optional, e.g. humidity 45%, one batch of material', '可不填，例如：湿度 45%，同一批材料')} onChange={(v) => apply({ set: { constants: v.trim().slice(0, 2000) } }, L('Held constant', '保持不变的条件'))} />
+      </label>
       {problem && <p className="error">{problem}</p>}
       {p.design && p.runs.length > 0 && !sameShape && (
         <p className="notice">
@@ -259,6 +264,7 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
             </p>
           )}
           {preview?.negative ? <p className="error">{L('Some runs would need negative settings. Choose the face-centred design or raise the low settings.', '有的试验会出现负的取值。请选面心设计，或提高低水平。')}</p> : preview?.outside && <p className="muted small">{L('The axial runs lie outside your low and high settings: make sure they are possible and safe.', '轴点试验会超出你设定的低和高：请确认可以实施且安全。')}</p>}
+          {preview?.plan && <PowerBox ctx={ctx} design={design} factors={draft} plan={preview.plan} />}
           {preview?.info?.aliases && preview.info.aliases.length > 0 && (
             <details className="alias">
               <summary>{L('Effects this design cannot tell apart', '这个设计分不开的效应（混杂）')}</summary>
@@ -268,6 +274,72 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
             </details>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+/** Is the design large enough to notice what matters? */
+function PowerBox({ ctx, design, factors, plan }: { ctx: Ctx; design: Design; factors: Factor[]; plan: ReturnType<typeof makeRuns> }) {
+  const { p, apply } = ctx;
+  const [signal, setSignal] = useState<number | null>(p.power?.signal ?? null);
+  const [noise, setNoise] = useState<number | null>(p.power?.noise ?? null);
+  const ratio = signal && noise && signal > 0 && noise > 0 ? signal / noise : null;
+  const usual = defaultModel({ ...p, factors: plan.factors, runs: plan.runs, design: plan.design });
+  const pw = useMemo(() => {
+    try {
+      return power(plan.factors, plan.runs, usual, ratio ?? 2, { alpha: p.alphaLevel });
+    } catch {
+      return null;
+    }
+  }, [plan, usual, ratio, p.alphaLevel]);
+  const main = pw?.worst.find((w) => w.kind === 'main');
+  const more = useMemo(() => {
+    if (!ratio || !main || main.power >= 0.8) return null;
+    try {
+      return repeatsNeeded(factors, design, usual, ratio);
+    } catch {
+      return null;
+    }
+  }, [ratio, main, factors, design, usual]);
+  const save = (s: number | null, n: number | null) => {
+    if (s && n && s > 0 && n > 0) apply({ set: { power: { signal: s, noise: n } } }, L('Power', '功效'));
+    else if (p.power) apply({ set: { power: null } }, L('Power', '功效'));
+  };
+  const name = { main: L('main effects', '主效应'), interaction: L('interactions', '交互作用'), square: L('squared terms', '平方项') };
+  const pc = (v: number) => (v > 0.995 ? '> 99%' : `${Math.round(v * 100)}%`);
+  return (
+    <div className="power-box">
+      <b>{L('Will these runs show what matters? (power)', '这些试验够不够发现重要的效应？（功效）')}</b>
+      <div className="power-in">
+        <label className="inline-field" title={L('The smallest change of the response, from the low to the high setting, that you would not want to miss.', '因素从低到高时，响应至少变化多少你才在意。')}>
+          {L('Smallest change worth finding', '值得发现的最小变化')}
+          <NumberInput value={signal} nullable min={0} onChange={(v) => (setSignal(v), save(v, noise))} />
+        </label>
+        <label className="inline-field" title={L('Standard deviation of results when the same run is repeated: from earlier work or a few trial runs.', '同一条件重复试验时结果的标准差：来自以往数据或几次预试验。')}>
+          {L('Usual scatter between repeats (std. dev.)', '重复试验的波动（标准差）')}
+          <NumberInput value={noise} nullable min={0} onChange={(v) => (setNoise(v), save(signal, v))} />
+        </label>
+      </div>
+      {!pw && <p className="muted small">{L('No degrees of freedom are left to measure error, so nothing can be tested: add repeats or centre points.', '没有剩余自由度估计误差，无法检验：请增加重复或中心点。')}</p>}
+      {pw && ratio && (
+        <p>
+          {pw.worst.map((w, i) => (
+            <span key={w.kind}>
+              {i > 0 && ' · '}
+              {name[w.kind]} <b className={w.power >= 0.8 ? 'good' : 'poor'}>{pc(w.power)}</b>
+            </span>
+          ))}
+          <span className="muted"> {main && main.power < 0.8 ? L('chance of finding such a change; 80% is the usual aim.', '的把握能发现这样的变化；通常要求 80%。') : L('chance of finding such a change.', '的把握能发现这样的变化。')}</span>
+          {main && main.power < 0.8 && (more ? ` ${L(`Making every run ${more.replicates} times (${more.runs} runs) would be enough for the main effects.`, `每个试验做 ${more.replicates} 次（共 ${more.runs} 次）就能满足主效应的要求。`)}` : ` ${L('Widen the ranges of the factors, reduce the scatter, or choose a larger design.', '可以拉大因素范围、减小波动，或选更大的设计。')}`)}
+        </p>
+      )}
+      {pw && (
+        <p className="muted small">
+          {L('With 80% power these runs find changes of ', '以 80% 的把握，这些试验能发现：')}
+          {pw.worst.map((w, i) => `${i ? L(', ', '，') : ''}${noise ? sig(w.detect * noise, 3) : L(`${sig(w.detect, 2)} × the scatter`, `波动的 ${sig(w.detect, 2)} 倍`)} (${name[w.kind]})`).join('')}
+          {L('.', '。')}{pw.model === 'linear' && usual === '2fi' ? L(' Interactions are counted as error here.', '这里把交互作用算作误差。') : ''}
+        </p>
       )}
     </div>
   );

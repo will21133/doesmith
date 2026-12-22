@@ -36,5 +36,7 @@ export function exampleProject(lang: 'en' | 'zh'): Project {
     ],
     limits: {},
     alphaLevel: 0.05,
+    constants: '',
+    power: null,
   };
 }

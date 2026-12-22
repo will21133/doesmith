@@ -269,6 +269,69 @@ export function optimize(p: Project, count = 5): Optimum {
   return { solutions, bestRun, fits, free: F.filter((_, i) => !matters[i]).map((f) => f.name), beyond: F.filter((f, i) => matters[i] && f.type === 'numeric' && (range[i][0] < -1 - 1e-9 || range[i][1] > 1 + 1e-9)).map((f) => f.name) };
 }
 
+// ---------- Where all limits are met ----------
+
+/** Limits a person has set; the default limits of a goal are only the range of the results. */
+export const setLimits = (r: Response): { low?: number; high?: number } => {
+  const g = r.goal;
+  if (g.kind === 'max') return g.low !== undefined ? { low: g.low } : {};
+  if (g.kind === 'min') return g.high !== undefined ? { high: g.high } : {};
+  if (g.kind === 'target' || g.kind === 'range') return { ...(g.low !== undefined ? { low: g.low } : {}), ...(g.high !== undefined ? { high: g.high } : {}) };
+  return {};
+};
+/** 0: a limit is missed on average; 1: all are met on average; 2: also by 95% of single runs. */
+export function meets(p: Project, fits: Map<string, Fit>, x: number[]): 0 | 1 | 2 {
+  let out: 0 | 1 | 2 = 2;
+  for (const r of p.responses) {
+    const f = fits.get(r.id);
+    const { low = -Infinity, high = Infinity } = setLimits(r);
+    if (!f || (low === -Infinity && high === Infinity)) continue;
+    const q = predict(f, p.factors, x);
+    if (q.mean < low || q.mean > high) return 0;
+    if (!q.pi || q.pi[0] < low || q.pi[1] > high) out = 1;
+  }
+  return out;
+}
+export interface Overlay {
+  /** [row of b][column of a] */
+  ok: number[][];
+  lines: { response: string; text: string; z: number[][]; level: number }[];
+}
+/** For the overlay plot: two numeric factors, the others held at `at`. */
+export function overlay(p: Project, fits: Map<string, Fit>, a: number, b: number, at: number[], n = 61): Overlay | null {
+  const rs = p.responses.filter((r) => fits.has(r.id) && Object.keys(setLimits(r)).length);
+  if (!rs.length) return null;
+  const g = Array.from({ length: n }, (_, j) => -1 + (2 * j) / (n - 1));
+  const pt = (xa: number, yb: number) => at.map((v, i) => (i === a ? xa : i === b ? yb : v));
+  return {
+    ok: g.map((yb) => g.map((xa) => meets(p, fits, pt(xa, yb)))),
+    lines: rs.flatMap((r) => {
+      const z = g.map((yb) => g.map((xa) => predictMean(fits.get(r.id)!, p.factors, pt(xa, yb))));
+      const l = setLimits(r);
+      return [...(l.low !== undefined ? [{ response: r.id, text: `${r.name} ≥ ${l.low}`, z, level: l.low }] : []), ...(l.high !== undefined ? [{ response: r.id, text: `${r.name} ≤ ${l.high}`, z, level: l.high }] : [])];
+    }),
+  };
+}
+/** How far each numeric factor can move, the others kept, before a limit is missed. */
+export function windows(p: Project, fits: Map<string, Fit>, x: number[]): { factor: string; unit: string; average: [number, number]; safe: [number, number] | null }[] {
+  if (![...p.responses].some((r) => fits.has(r.id) && Object.keys(setLimits(r)).length) || meets(p, fits, x) === 0) return [];
+  return p.factors.flatMap((f, i) => {
+    if (f.type !== 'numeric') return [];
+    const reach = (want: number, sg: 1 | -1) => {
+      let v = x[i];
+      const end = sg > 0 ? Math.max(1, x[i]) : Math.min(-1, x[i]);
+      const step = (sg * 2) / 400;
+      while (sg > 0 ? v + step <= end + 1e-9 : v + step >= end - 1e-9) {
+        if (meets(p, fits, x.map((q, j) => (j === i ? v + step : q))) < want) return v;
+        v += step;
+      }
+      return end;
+    };
+    const span = (want: number): [number, number] => [decode(f, reach(want, -1)), decode(f, reach(want, 1))];
+    return [{ factor: f.name, unit: f.unit, average: span(1), safe: meets(p, fits, x) === 2 ? span(2) : null }];
+  });
+}
+
 // ---------- Curves for plots ----------
 
 /** Fitted values over one factor, with the others held at the given coded point. */

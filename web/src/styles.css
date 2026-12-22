@@ -1723,3 +1723,12 @@ tr:hover .icon-btn.hover,
 
 .page.wide { max-width: 1700px; }
 .notice { background: #fbf3dc; border-radius: 6px; padding: 8px 12px; max-width: 900px; }
+
+.power-box { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; margin: 12px 0; max-width: 1040px; }
+.power-box p { margin: 6px 0 0; }
+.power-in { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 8px; }
+.power-in .input { width: 90px; }
+.power-box .good { color: #2c7a3f; }
+.power-box .poor { color: var(--danger); }
+.wide-field { margin-top: 10px; }
+.wide-field .input { width: 460px; }

@@ -96,6 +96,10 @@ export const projectSchema = z.object({
   /** Settings the optimum may use, by factor id: a range, or a fixed value */
   limits: z.record(z.string(), z.object({ low: z.number().optional(), high: z.number().optional(), fixed: z.union([z.number(), z.string()]).optional() })).default({}),
   alphaLevel: z.number().min(0.001).max(0.5).default(0.05),
+  /** What was kept the same in all runs, in words */
+  constants: z.string().max(2000).default(''),
+  /** Planning: smallest change worth finding and scatter between repeats, in units of the response */
+  power: z.object({ signal: z.number().positive(), noise: z.number().positive() }).nullable().default(null),
 });
 export type Project = z.infer<typeof projectSchema>;
 
@@ -109,7 +113,7 @@ export function newResponse(i: number, zh = false): Response {
 }
 
 export function emptyProject(name = 'New project', zh = false): Project {
-  return { app: 'doesmith', format: 1, version: APP_VERSION, name, notes: '', factors: [newFactor(0, zh), newFactor(1, zh), newFactor(2, zh)], design: null, runs: [], responses: [newResponse(0, zh)], limits: {}, alphaLevel: 0.05 };
+  return { app: 'doesmith', format: 1, version: APP_VERSION, name, notes: '', factors: [newFactor(0, zh), newFactor(1, zh), newFactor(2, zh)], design: null, runs: [], responses: [newResponse(0, zh)], limits: {}, alphaLevel: 0.05, constants: '', power: null };
 }
 
 /** Drop values of runs that no longer exist and fill what a damaged file lacks. */
@@ -138,7 +142,7 @@ export function parseProject(raw: unknown): Project {
 
 export const changeSchema = z.object({
   set: z
-    .object({ name: z.string().min(1).max(200), notes: z.string().max(100000), alphaLevel: z.number().min(0.001).max(0.5), limits: projectSchema.shape.limits.unwrap() })
+    .object({ name: z.string().min(1).max(200), notes: z.string().max(100000), alphaLevel: z.number().min(0.001).max(0.5), limits: projectSchema.shape.limits.unwrap(), constants: z.string().max(2000), power: projectSchema.shape.power.unwrap() })
     .partial()
     .optional(),
   /** Factors, design and runs belong together and are replaced together */

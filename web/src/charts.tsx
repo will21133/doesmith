@@ -212,6 +212,13 @@ function shade(g: Grid): string {
 }
 
 /** Filled contour plot in real units. */
+/** A spot for the label of a line: near its middle, inside the frame and away from the points. */
+function labelSpot(pts: [number, number][], start: number, box: [number, number, number, number], dots: [number, number][]): [number, number] | null {
+  const free = (q: [number, number]) => q[0] > box[0] && q[0] < box[1] && q[1] > box[2] && q[1] < box[3] && dots.every((d) => Math.abs(d[0] - q[0]) > 16 || Math.abs(d[1] - q[1]) > 11);
+  for (let k = 0; k < pts.length; k++) for (const i of [start + k, start - k]) if (i > 0 && i < pts.length - 1 && free(pts[i])) return pts[i];
+  return null;
+}
+
 export function ContourPlot({ g, x, y, points, mark, digits, w = 470, h = 400 }: { g: Grid; x: Axis; y: Axis; points: { x: number; y: number; n: number }[]; mark?: { x: number; y: number } | null; digits?: number; w?: number; h?: number }) {
   void digits;
   const n = g.z.length;
@@ -228,13 +235,13 @@ export function ContourPlot({ g, x, y, points, mark, digits, w = 470, h = 400 }:
               contour(g.z, l).map((line, i) => {
                 const pts = line.map(([a, b]): [number, number] => [sx(at(x.domain, a)), sy(at(y.domain, b))]);
                 const len = pts.length;
-                const m = pts[Math.floor(len / 2)];
+                const m = labelSpot(pts, Math.floor(len / 2), [sx(x.domain[0]) + 18, sx(x.domain[1]) - 18, sy(y.domain[1]) + 10, sy(y.domain[0]) - 10], points.map((p) => [sx(p.x), sy(p.y)]));
                 const far = len > 8;
                 const dark = (l - g.min) / span < 0.45;
                 return (
                   <g key={`${l},${i}`}>
                     <path d={poly(pts)} fill="none" stroke={dark ? '#ffffff' : '#20242a'} strokeOpacity={0.75} strokeWidth={1} />
-                    {far && (
+                    {far && m && (
                       <text x={m[0]} y={m[1] + 3.8} textAnchor="middle" fill={dark ? '#ffffff' : '#111111'} stroke={ramp((l - g.min) / span)} strokeWidth={3} paintOrder="stroke" fontSize={11}>
                         {tick(l)}
                       </text>
@@ -252,6 +259,59 @@ export function ContourPlot({ g, x, y, points, mark, digits, w = 470, h = 400 }:
                   </text>
                 )}
               </g>
+            ))}
+            {mark && <path d={`M${sx(mark.x) - 7} ${sy(mark.y)}h14m-7 -7v14`} stroke="#ffffff" strokeWidth={4} fill="none" />}
+            {mark && <path d={`M${sx(mark.x) - 7} ${sy(mark.y)}h14m-7 -7v14`} stroke="#111111" strokeWidth={2} fill="none" />}
+          </>
+        );
+      }}
+    </Plot>
+  );
+}
+
+/** Where the limits of all responses are met: dark green also for 95% of single runs. */
+export function OverlayPlot({ o, x, y, points, mark, colors, w = 470, h = 400 }: { o: { ok: number[][]; lines: { response: string; text: string; z: number[][]; level: number }[] }; x: Axis; y: Axis; points: { x: number; y: number; n: number }[]; mark?: { x: number; y: number } | null; colors: Record<string, string>; w?: number; h?: number }) {
+  const n = o.ok.length;
+  const at = (d: [number, number], t: number) => d[0] + ((d[1] - d[0]) * t) / (n - 1);
+  return (
+    <Plot x={x} y={y} w={w} h={h}>
+      {(sx, sy) => {
+        const X = (c: number) => sx(at(x.domain, Math.min(n - 1, Math.max(0, c))));
+        const Y = (r: number) => sy(at(y.domain, Math.min(n - 1, Math.max(0, r))));
+        const cells: { d: string; v: number }[] = [];
+        o.ok.forEach((row, r) => {
+          for (let c = 0; c < n; ) {
+            let e = c;
+            while (e + 1 < n && row[e + 1] === row[c]) e++;
+            if (row[c]) cells.push({ v: row[c], d: `M${X(c - 0.5).toFixed(1)} ${Y(r - 0.5).toFixed(1)}H${X(e + 0.5).toFixed(1)}V${Y(r + 0.5).toFixed(1)}H${X(c - 0.5).toFixed(1)}Z` });
+            c = e + 1;
+          }
+        });
+        return (
+          <>
+            <rect x={sx(x.domain[0])} y={sy(y.domain[1])} width={sx(x.domain[1]) - sx(x.domain[0])} height={sy(y.domain[0]) - sy(y.domain[1])} fill="#e4e4e2" />
+            {[1, 2].map((v) => (
+              <path key={v} d={cells.filter((c) => c.v === v).map((c) => c.d).join('')} fill={v === 1 ? '#cfe6c4' : '#7fbf7b'} stroke={v === 1 ? '#cfe6c4' : '#7fbf7b'} strokeWidth={0.6} />
+            ))}
+            {o.lines.flatMap((l, k) =>
+              contour(l.z, l.level).map((line, i) => {
+                const pts = line.map(([a, b]): [number, number] => [X(a), Y(b)]);
+                // Labels of different limits start at different places along their lines
+                const m = labelSpot(pts, Math.floor(pts.length * (0.35 + 0.2 * (k % 3))), [sx(x.domain[0]) + 40, sx(x.domain[1]) - 40, sy(y.domain[1]) + 16, sy(y.domain[0]) - 8], points.map((p) => [sx(p.x), sy(p.y)])) ?? pts[Math.floor(pts.length / 2)];
+                return (
+                  <g key={`${k},${i}`}>
+                    <path d={poly(pts)} fill="none" stroke={colors[l.response]} strokeWidth={1.8} />
+                    {pts.length > 8 && (
+                      <text x={Math.min(Math.max(m[0], sx(x.domain[0]) + 60), sx(x.domain[1]) - 60)} y={m[1] - 5} textAnchor="middle" fill={colors[l.response]} stroke="#ffffff" strokeWidth={3} paintOrder="stroke" fontSize={11} fontWeight={600}>
+                        {l.text}
+                      </text>
+                    )}
+                  </g>
+                );
+              }),
+            )}
+            {points.map((p, i) => (
+              <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={3.5} fill="#ffffff" stroke="#20242a" strokeWidth={1.2} />
             ))}
             {mark && <path d={`M${sx(mark.x) - 7} ${sy(mark.y)}h14m-7 -7v14`} stroke="#ffffff" strokeWidth={4} fill="none" />}
             {mark && <path d={`M${sx(mark.x) - 7} ${sy(mark.y)}h14m-7 -7v14`} stroke="#111111" strokeWidth={2} fill="none" />}

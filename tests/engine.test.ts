@@ -290,3 +290,46 @@ test('equal results are explained, ties prefer the middle of the limits, average
   const mean = [0, 1, 2].reduce((s, l) => s + R.predictMean(f, c.factors, [l, 0]) / 3, 0);
   near(R.predictMean(f, c.factors, [-1, 0]), mean, 'average over categories');
 });
+
+test('power before the runs: as R computes it from the noncentral F', async () => {
+  const W = await import('../core/power.ts');
+  const F = ['a', 'b', 'c'].map((n) => num(n));
+  const go = (f: Factor[], d: any, m: any, r: number) => {
+    const x = P.makeRuns(f, designSchema.parse({ seed: 1, ...d }));
+    return W.power(x.factors, x.runs, m, r)!;
+  };
+  const at = (p: any, k: string) => p.worst.find((w: any) => w.kind === k);
+  const one = go(F, { kind: 'full' }, '2fi', 2);
+  assert.equal(one.model, 'linear', 'one replicate: interactions go into the error');
+  near(at(one, 'main').power, 0.5716095, 'full factorial', 1e-6);
+  near(at(go(F, { kind: 'full', replicates: 2 }, '2fi', 1.5), 'interaction').power, 0.7611566, 'interaction', 1e-6);
+  const b = go(F, { kind: 'bbd', centerPoints: 5 }, 'quadratic', 2);
+  near(at(b, 'main').power, 0.680834, 'BBD main', 1e-6);
+  near(at(b, 'interaction').power, 0.4080331, 'BBD interaction', 1e-6);
+  near(at(b, 'square').power, 0.9380768, 'BBD square', 1e-6);
+  near(at(go([cat('k', ['x', 'y', 'z'])], { kind: 'full', replicates: 4 }, 'linear', 2), 'main').power, 0.559631, 'categories', 1e-6);
+  near(go(F, { kind: 'bbd', centerPoints: 5 }, 'quadratic', at(b, 'main').detect).worst[0].power, 0.8, 'smallest effect found', 1e-6);
+  assert.equal(W.repeatsNeeded(F, designSchema.parse({ kind: 'full', seed: 1 }), '2fi', 1.5)!.replicates, 3);
+});
+
+test('overlay and room to move agree with the predictions; the next experiment records constants', () => {
+  const F = [num('a', 100, 200), num('b', 10, 30), num('c')];
+  const p = made(F, { kind: 'bbd', centerPoints: 5 }, (x, i) => 50 + 0.08 * (x.a - 150) + 0.3 * (x.b - 20) + 0.15 * Math.sin(i * 9));
+  p.responses = [{ ...p.responses[0], terms: ['A', 'B'], goal: { kind: 'range', low: 50, importance: 3, weight: 1 } }];
+  const fits = new Map([['y', R.fitResponse(p, p.responses[0])]]);
+  const o = A.overlay(p, fits, 0, 1, [0, 0, 0], 21)!;
+  assert.equal(o.ok[0][0], 0);
+  assert.equal(o.ok[20][20], 2);
+  assert.ok(o.ok.flat().includes(1), 'a band where only the average is good enough');
+  assert.equal(o.lines[0].text, 'y ≥ 50');
+  const [wa] = A.windows(p, fits, [1, 1, 0]);
+  const edge = R.predictMean(fits.get('y')!, p.factors, [(wa.average[0] - 150) / 50, 1, 0]);
+  assert.ok(edge >= 50 && edge < 50.05 + 0.08 * 0.5, String(edge));
+  assert.ok(wa.safe![0] > wa.average[0]);
+  assert.deepEqual(A.setLimits({ ...p.responses[0], goal: { kind: 'max', importance: 3, weight: 1 } }), {});
+  assert.deepEqual(R.activeFactors(p), ['a', 'b']);
+  const n = P.followUp({ ...p, constants: 'humidity 45%' }, ['a', 'b'], { c: 0.5 });
+  assert.equal(n.constants, 'humidity 45%; c 0.5');
+  assert.deepEqual(n.factors.map((f) => f.name), ['a', 'b']);
+  assert.throws(() => P.followUp(p, ['a'], { c: 0 }), /b is held/);
+});

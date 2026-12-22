@@ -1,7 +1,7 @@
 // Step 4: goals for the responses, the best settings, and predictions anywhere in the region.
 import { useMemo, useState } from 'react';
 import type { Goal, Project, Response } from '../../core/model.ts';
-import { canonical, confirmations, goalLimits, optimize } from '../../core/analysis.ts';
+import { canonical, confirmations, goalLimits, optimize, overlay, windows } from '../../core/analysis.ts';
 import { addRuns } from '../../core/plan.ts';
 import { fitResponse, predict, type Fit } from '../../core/regress.ts';
 import { code, decode } from '../../core/design.ts';
@@ -75,6 +75,8 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
   const plotResp = ready.find((r) => r.goal.kind !== 'none' && fits.has(r.id)) ?? ready[0];
   const pf = fits.get(plotResp.id);
   const pair = pf ? G.topPair(pf, p.factors) : null;
+  const hasOverlay = !!pair && !!overlay(p, fits, pair[0], pair[1], x, 3);
+  const room = opt.o ? windows(p, fits, x) : [];
   const warn = ready.filter((r) => r.goal.kind !== 'none').flatMap((r) => (fits.has(r.id) ? advice(p, r, fits.get(r.id)!).filter((a) => a.level === 'warn' && ['outlier', 'curvature', 'lof', 'model', 'pred', 'precision', 'saturated'].includes(a.code)).map((a) => ({ ...a, en: `${r.name}: ${a.en}`, zh: `${r.name}：${a.zh}` })) : []));
   return (
     <div className="page">
@@ -242,7 +244,34 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
               <Figure title={L(`${plotResp.name}; the cross marks these settings`, `${plotResp.name}；十字为当前条件`)} name={`${p.name} optimum`} wide>
                 <G.Contour p={p} f={pf} a={pair[0]} b={pair[1]} at={x} r={plotResp} mark={x} />
               </Figure>
+              {hasOverlay && (
+                <Figure title={L('Overlay: green where all limits are met', '叠加图：绿色区域满足所有限制')} name={`${p.name} overlay`} wide>
+                  <G.Overlay p={p} fits={fits} a={pair[0]} b={pair[1]} at={x} mark={x} />
+                </Figure>
+              )}
             </div>
+          )}
+          {pf && pair && hasOverlay && <p className="muted small">{L('Dark green: 95% of single runs also stay within the limits. Light green: only the average does. Grey: a limit is missed.', '深绿：95% 的单次试验也在限制之内；浅绿：只有平均值满足；灰色：有限制未满足。')}</p>}
+          {pf && pair && !hasOverlay && <p className="muted small">{L('Enter limits for the responses (for example “at least 45”) to see the region where all of them are met.', '给响应填上界限（例如“不低于 45”），就能看到同时满足所有限制的区域。')}</p>}
+          {room.length > 0 && (
+            <table className="table" style={{ width: 'auto', marginTop: 10 }}>
+              <thead>
+                <tr>
+                  <th>{L('Room to move, the others kept', '可变动的范围（其余不变）')}</th>
+                  <th className="num">{L('limits met on average', '平均值满足限制')}</th>
+                  <th className="num">{L('also by 95% of single runs', '95% 的单次试验也满足')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {room.map((q) => (
+                  <tr key={q.factor}>
+                    <td>{q.unit ? `${q.factor} (${q.unit})` : q.factor}</td>
+                    <td className="num">{`${sig(q.average[0])} – ${sig(q.average[1])}`}</td>
+                    <td className="num">{q.safe ? `${sig(q.safe[0])} – ${sig(q.safe[1])}` : '–'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
           {ready.map((r) => {
             const f = fits.get(r.id);

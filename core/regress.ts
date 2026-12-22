@@ -613,6 +613,21 @@ export function lenth(f: Fit, factors: Factor[]): { rows: EffectRow[]; pse: numb
   return { pse, me, rows: sorted.map((r, i) => ({ ...r, q: qnorm(0.5 + (0.5 * (i + 0.5)) / m), significant: Math.abs(r.effect) > me })).reverse() };
 }
 
+/** Factors in a term that stands out for any response (p < α, or beyond Lenth's margin without error). */
+export function activeFactors(p: Project, alpha = p.alphaLevel): string[] {
+  const on = new Set<number>();
+  for (const r of p.responses) {
+    try {
+      const f = fitResponse(p, r);
+      const keys = f.sd !== null ? f.anova.filter((a) => a.p !== null && a.p < alpha).map((a) => a.key) : (lenth(f, p.factors)?.rows.filter((x) => x.significant).map((x) => x.term) ?? []);
+      for (const t of f.terms) if (keys.includes(termId(t))) t.forEach((e, i) => e && on.add(i));
+    } catch {
+      /* no results yet */
+    }
+  }
+  return p.factors.filter((_, i) => on.has(i)).map((f) => f.id);
+}
+
 /** Main effects and two-factor interactions that the runs made cannot tell apart, whatever the design: "AB" → ["CE", "FG"]. */
 export function confounding(p: Pick<Project, 'factors' | 'runs'>): Map<string, string[]> {
   const out = new Map<string, string[]>();

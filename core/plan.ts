@@ -301,3 +301,20 @@ export function fromTable(columns: { name: string; values: (number | string | nu
   });
   return { factors, runs, responses };
 }
+
+// ---------- The next experiment ----------
+
+/** A new experiment with some of the factors; the others are written down as constants. */
+export function followUp(p: Project, keep: string[], held: Record<string, number | string>): Pick<Project, 'factors' | 'constants' | 'responses' | 'power'> {
+  const factors = p.factors.filter((f) => keep.includes(f.id)).map(asNumbers).map((f) => ({ ...f, id: newId() }));
+  if (!factors.length) throw new UserError('Keep at least one factor.', '请至少保留一个因素。');
+  const rest = p.factors.filter((f) => !keep.includes(f.id));
+  const missing = rest.find((f) => held[f.id] === undefined || held[f.id] === '');
+  if (missing) throw new UserError(`Say at which setting ${missing.name} is held.`, `请填写 ${missing.name} 固定在什么水平。`);
+  return {
+    factors,
+    constants: [p.constants.trim(), rest.map((f) => `${f.name} ${held[f.id]}${f.unit ? ` ${f.unit}` : ''}`).join(', ')].filter(Boolean).join('; '),
+    responses: p.responses.map((r) => ({ id: newId(), name: r.name, unit: r.unit, values: {}, transform: 'none' as const, goal: r.goal })),
+    power: p.power,
+  };
+}
