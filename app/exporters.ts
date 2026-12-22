@@ -124,21 +124,27 @@ export function writeDocx(blocks: Block[], lang: Lang): Buffer {
         return `<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Diagram ${id}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="diagram${id}.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg${id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
       }
       if (b.kind !== 'table') return '';
-      // Three-line table, columns as wide as their longest cell needs
+      // Three-line table
       const cols = Math.max(1, ...b.rows.map((r) => r.length));
-      const len = Array.from({ length: cols }, (_, c) => Math.max(3, ...b.rows.map((r) => Math.min(34, [...(r[c] ?? '')].reduce((n, ch) => n + (ch > '\u2fff' ? 2 : 1), 0)))) + 1.5);
-      const need = len.map((n) => n * 100);
-      const total = need.reduce((x, y) => x + y, 0);
-      // Up to half as wide again when there is room, so that columns do not touch
-      const k = Math.min(1.5, 9070 / total);
-      const w = need.map((n) => Math.round(n * k));
+      const chars = (t: string) => [...t].reduce((n, ch) => n + (ch > '\u2fff' ? 2 : 1), 0);
+      const col = Array.from({ length: cols }, (_, c) => b.rows.map((r) => r[c] ?? ''));
+      const full = col.map((v) => Math.max(3, ...v.map((t) => Math.min(34, chars(t)))) * 100 + 150);
+      // No number or word may break: the longest piece without a space sets the least width
+      const least = col.map((v, c) => Math.min(full[c], Math.max(3, ...v.flatMap((t) => t.split(/[ \u2009]/).map((x) => Math.min(26, chars(x))))) * 98 + 130));
+      const sum = (v: number[]) => v.reduce((x, y) => x + y, 0);
+      const PAGE = 9070;
+      const room = PAGE - sum(least);
+      const tight = sum(full) > PAGE && room < 0;
+      const w = (sum(full) <= PAGE ? full.map((n) => n * Math.min(1.5, PAGE / sum(full))) : tight ? least.map((n) => (n * PAGE) / sum(least)) : least.map((n, c) => n + ((full[c] - n) * room) / (sum(full) - sum(least)))).map(Math.round);
+      // Very wide tables in smaller type
+      const size = tight ? Math.max(11, Math.round((17 * PAGE) / sum(least))) : 17;
       const line = (side: string) => `<w:${side} w:val="single" w:sz="8" w:space="0" w:color="222222"/>`;
       const isNum = Array.from({ length: cols }, (_, c) => c > 0 && b.rows.slice(1).every((r) => !r[c] || /^[−<>.\d[\s–]/.test(r[c])));
       return `<w:tbl><w:tblPr><w:tblW w:w="${w.reduce((x, y) => x + y, 0)}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="50" w:type="dxa"/><w:right w:w="50" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${w.map((x) => `<w:gridCol w:w="${x}"/>`).join('')}</w:tblGrid>${b.rows
         .map(
           (r, ri) =>
             `<w:tr><w:trPr><w:cantSplit/>${ri === 0 ? '<w:tblHeader/>' : ''}</w:trPr>${w
-              .map((x, ci) => `<w:tc><w:tcPr><w:tcW w:w="${x}" w:type="dxa"/><w:tcBorders>${ri === 0 ? line('top') + line('bottom') : ri === b.rows.length - 1 ? line('bottom') : ''}</w:tcBorders></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20" w:line="240" w:lineRule="auto"/>${isNum[ci] ? '<w:jc w:val="right"/>' : ''}</w:pPr>${run(r[ci] ?? '', `${ri === 0 ? '<w:b/>' : ''}<w:sz w:val="17"/>`)}</w:p></w:tc>`)
+              .map((x, ci) => `<w:tc><w:tcPr><w:tcW w:w="${x}" w:type="dxa"/><w:tcBorders>${ri === 0 ? line('top') + line('bottom') : ri === b.rows.length - 1 ? line('bottom') : ''}</w:tcBorders></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20" w:line="240" w:lineRule="auto"/>${isNum[ci] ? '<w:jc w:val="right"/>' : ''}</w:pPr>${run(r[ci] ?? '', `${ri === 0 ? '<w:b/>' : ''}<w:sz w:val="${size}"/>`)}</w:p></w:tc>`)
               .join('')}</w:tr>`,
         )
         .join('')}</w:tbl><w:p><w:pPr><w:spacing w:after="60"/></w:pPr></w:p>`;

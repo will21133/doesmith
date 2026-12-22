@@ -118,6 +118,9 @@ export function xlsxRows(buf: Buffer): string[][] {
   return rows.filter((r) => r.some((x) => String(x).trim() !== ''));
 }
 
+/** Whether a comma inside a number groups thousands in this file */
+export const groupsThousands = (name: string, rows: string[][], buf: Buffer) => /\.xlsx$/i.test(name) || (/\.(csv|txt|dat)$/i.test(name) && rows[0]?.length > 1 && !/[;\t]/.test(decodeText(buf.subarray(0, 4000)).split('\n', 1)[0]));
+
 export function tableRows(name: string, buf: Buffer): string[][] {
   const ext = extname(name).slice(1).toLowerCase();
   if (ext === 'xlsx') return xlsxRows(buf);
@@ -133,8 +136,21 @@ const toNumber = (s: string): number | null => {
   return Number(t);
 };
 
+const GROUPS = /^\s*-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?\s*$/;
+/** 1,200 can mean 1200 or 1.2. `english`: the file separates its cells with commas (or is Excel), so a comma inside a number groups thousands. */
+function commaMeans(filled: string[], english: boolean): 'thousands' | 'decimal' | null {
+  const c = filled.filter((x) => x.includes(','));
+  if (!c.length) return null;
+  const plain = filled.filter((x) => !x.includes(','));
+  if (c.every((x) => GROUPS.test(x)) && plain.every((x) => /^\s*-?\d*\.?\d+\s*$/.test(x))) {
+    // 1,234,567 or 1,200.50 settle it; so do whole numbers of three digits beside them (900 and 1,200)
+    if (english || c.some((x) => /,.*,|\./.test(x)) || plain.some((x) => /^\s*-?\d{3}\s*$/.test(x))) return 'thousands';
+  }
+  return filled.every((x) => /^\s*-?\d+(,\d+)?\s*$/.test(x)) ? 'decimal' : null;
+}
+
 /** Rows with a header to columns; numbers are recognised per column. */
-export function columnsOf(rows: string[][]): Column[] {
+export function columnsOf(rows: string[][], english = false): Column[] {
   if (rows.length < 2) throw new UserError('The file needs a header row with variable names and at least one row of data.', '文件需要一行变量名作为表头，以及至少一行数据。');
   const head = rows[0].map((h) => String(h ?? '').trim());
   if (head.length > 1 && head.every((h) => toNumber(h) !== null)) throw new UserError('The first row must contain variable names, but it contains numbers.', '第一行应该是变量名，但现在是数字。');
@@ -148,15 +164,15 @@ export function columnsOf(rows: string[][]): Column[] {
     for (let k = 2; used.has(name); k++) name = `${head[j] || `V${j + 1}`}_${k}`;
     used.add(name);
     const filled = cells.filter((c) => !MISSING.has(c.trim().toLowerCase()));
-    // Decimal commas: every filled cell is like 3,5
-    const comma = filled.length > 0 && filled.some((c) => /^\s*-?\d+,\d+\s*$/.test(c)) && filled.every((c) => /^\s*-?\d+(,\d+)?\s*$/.test(c));
-    const nums = filled.map((c) => toNumber(comma ? c.replace(',', '.') : c));
+    const comma = commaMeans(filled, english);
+    const plain = (c: string) => (comma === 'decimal' ? c.replace(',', '.') : comma === 'thousands' ? c.replace(/,/g, '') : c);
+    const nums = filled.map((c) => toNumber(plain(c)));
     const numeric = nums.every((v) => v !== null);
     out.push({
       name,
       values: cells.map((c) => {
         if (MISSING.has(c.trim().toLowerCase())) return null;
-        return numeric ? toNumber(comma ? c.replace(',', '.') : c) : c.trim();
+        return numeric ? toNumber(plain(c)) : c.trim();
       }),
     });
   }
@@ -167,5 +183,5 @@ export function columnsOf(rows: string[][]): Column[] {
 /** Columns of a data file: .csv, .tsv, .txt, .xlsx, .sav */
 export function importTable(name: string, buf: Buffer): Column[] {
   const ext = extname(name).slice(1).toLowerCase();
-  return ext === 'sav' || ext === 'zsav' ? readSav(buf) : columnsOf(tableRows(name, buf));
+  return ext === 'sav' || ext === 'zsav' ? readSav(buf) : ((rows) => columnsOf(rows, groupsThousands(name, rows, buf)))(tableRows(name, buf));
 }

@@ -32,6 +32,9 @@ Never invent results: only enter values the person gives you. Factors are letter
 Good practice: extreme settings must be safe and feasible, also in combination; keep the random order; centre points or repeats are needed to test lack of fit; predictions outside the studied range are guesses; an optimum is a prediction until confirmed by new runs. In resolution III and IV fractions some effects are mixed up (aliased): say so.`,
     },
   );
+  // Unknown arguments are refused, so that a misspelt option is not ignored in silence
+  const register = server.registerTool.bind(server) as (name: string, def: any, fn: any) => any;
+  server.registerTool = ((name: string, def: any, fn: any) => register(name, { ...def, inputSchema: z.strictObject(def.inputSchema ?? {}) }, fn)) as typeof server.registerTool;
   const ok = (data: unknown) => ({ content: [{ type: 'text' as const, text: typeof data === 'string' ? data : JSON.stringify(data, null, 1) }] });
   const wrap =
     <A,>(fn: (a: A) => Promise<unknown> | unknown) =>

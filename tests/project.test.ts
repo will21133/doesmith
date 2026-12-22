@@ -6,7 +6,7 @@ import { exampleProject } from '../core/example.ts';
 import { fillFromTable, fromTable, makeRuns, options } from '../core/plan.ts';
 import { fitResponse } from '../core/regress.ts';
 import { advice, equations, reportText, rScript, sig, pText } from '../core/report.ts';
-import { columnsOf, parseDelimited, xlsxRows } from '../app/importers.ts';
+import { columnsOf, importTable, parseDelimited, xlsxRows } from '../app/importers.ts';
 import { EXPORT_KINDS, makeExport } from '../app/exporters.ts';
 import { ZipReader } from '../app/zip.ts';
 
@@ -125,4 +125,15 @@ test('second user test: run sheet for the laboratory, power of the right respons
   // A main effect that its square keeps in the model is not called removable
   const c = fitResponse({ ...p, responses: [{ ...a, terms: ['A', 'B', 'C', 'C^2'], values: Object.fromEntries(p.runs.map((r, i) => { const z = (Number(r.x[p.factors[2].id]) - 60) / 20; return [r.id, 10 + 5 * z * z + 0.3 * Math.sin(i * 5)]; })) }] }, { ...a, terms: ['C', 'C^2'], values: Object.fromEntries(p.runs.map((r, i) => { const z = (Number(r.x[p.factors[2].id]) - 60) / 20; return [r.id, 10 + 5 * z * z + 0.3 * Math.sin(i * 5)]; })) });
   assert.ok(!advice(p, a, c).some((n) => n.code === 'reduce' && /\bC\b/.test(n.en)));
+});
+
+test('numbers with commas: thousands, decimals and what cannot be told', () => {
+  const col = (cells: string[], english = false) => columnsOf([['a'], ...cells.map((c) => [c])], english)[0].values;
+  assert.deepEqual(col(['1,200', '900', '12,500'], true), [1200, 900, 12500]);
+  assert.deepEqual(col(['1,234,567', '900']), [1234567, 900]);
+  assert.deepEqual(col(['1,200.50', '3']), [1200.5, 3]);
+  assert.deepEqual(col(['3,5', '4', '2,25']), [3.5, 4, 2.25]);
+  // A whole file, as a spreadsheet program writes it
+  const file = Buffer.from('Unit,Cost\nA,"1,200"\nB,900\nC,"2,450"\n');
+  assert.deepEqual(importTable('x.csv', file)[1].values, [1200, 900, 2450]);
 });

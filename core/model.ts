@@ -1,7 +1,7 @@
 // Project format of DOEsmith (.doesmith, JSON) and the changes that can be applied to it.
 import { z } from 'zod';
 
-export const APP_VERSION = '0.1.1';
+export const APP_VERSION = '0.1.2';
 export const FILE_EXT = '.doesmith';
 
 /** An error whose message is meant for the user (English and Chinese). */

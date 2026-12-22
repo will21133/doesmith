@@ -227,3 +227,9 @@ test('round 1 of user tests: nothing is dropped silently, and the report says on
   const zh = (await call('report', { project: 'Import', language: 'zh' })).text;
   assert.match(zh, /请补充/);
 });
+
+test('a misspelt argument is refused, not ignored', async () => {
+  const r: any = await client.callTool({ name: 'list_projects', arguments: { nmae: 'x' } });
+  assert.ok(r.isError);
+  assert.match(r.content[0].text, /nmae/);
+});
