@@ -346,6 +346,11 @@ export function toast(text: string, kind: 'error' | 'info' = 'info', action?: To
     toastListeners.forEach((f) => f(toasts));
   }, kind === 'error' ? 8000 : 5000);
 }
+/** Messages about what was just done are out of place on the next page. */
+export function clearToasts() {
+  toasts = toasts.filter((x) => x.kind === 'error' || x.action);
+  toastListeners.forEach((f) => f(toasts));
+}
 export function Toasts() {
   const [items, setItems] = useState<ToastItem[]>([]);
   useEffect(() => {

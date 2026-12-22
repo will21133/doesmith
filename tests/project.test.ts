@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyChange, emptyProject, parseProject } from '../core/model.ts';
 import { exampleProject } from '../core/example.ts';
-import { fromTable, makeRuns, options } from '../core/plan.ts';
+import { fillFromTable, fromTable, makeRuns, options } from '../core/plan.ts';
 import { fitResponse } from '../core/regress.ts';
 import { advice, equations, reportText, rScript, sig, pText } from '../core/report.ts';
 import { columnsOf, parseDelimited, xlsxRows } from '../app/importers.ts';
@@ -101,4 +101,28 @@ test('report of a screening design: curvature, only estimable terms, honest fold
   const x = new ZipReader(makeExport(p, 'xlsx', { lang: 'en' }).data as Buffer).read('xl/workbook.xml')!.toString();
   assert.match(x, /name="ANOVA Hardness of the coating"/);
   assert.match(x, /name="Suggested settings"/);
+});
+
+test('second user test: run sheet for the laboratory, power of the right response, confirmation in detail', () => {
+  const p = exampleProject('en');
+  p.constants = 'mixing 5 min, cement CEM1';
+  p.power = { signal: 3, noise: 1.2, response: p.responses[0].id };
+  const x = new ZipReader(makeExport(p, 'runsheet-docx', { lang: 'en' }).data as Buffer).read('word/document.xml')!.toString();
+  assert.match(x, /Keep the same in all runs: mixing 5 min, cement CEM1/);
+  assert.match(x, /Done by/);
+  const sheet = columnsOf(xlsxRows(makeExport(p, 'runsheet-xlsx', { lang: 'en' }).data as Buffer));
+  assert.ok(sheet.some((c) => c.name === 'Note'));
+  assert.equal(fillFromTable(p, sheet)!.runs, 17, 'the sheet is still recognised');
+  // The sentence about power names its response, also in the text of another one
+  assert.match(reportText(p, p.responses[1], 'en'), /power to detect a main effect of 3 MPa on Tensile strength/);
+  // Confirmation: single results and limits are counted
+  const [a, b] = p.responses;
+  const runs = [47.6, 47.9, 40, 48.1].map((v, i) => ({ id: `c${i}`, std: 18 + i, order: 18 + i, block: 0, type: 'confirm' as const, x: Object.fromEntries(p.factors.map((f, j) => [f.id, [224, 0.19, 69][j]])) }));
+  const q = { ...p, runs: [...p.runs, ...runs], responses: [{ ...a, goal: { ...a.goal, low: 45 }, values: { ...a.values, c0: 47.6, c1: 47.9, c2: 40, c3: 48.1 } }, b] };
+  const t = reportText(q, q.responses[0], 'en');
+  assert.match(t, /1 of 4 single results for Tensile strength lay outside/);
+  assert.match(t, /Limits met: Tensile strength in 3 of 4 runs/);
+  // A main effect that its square keeps in the model is not called removable
+  const c = fitResponse({ ...p, responses: [{ ...a, terms: ['A', 'B', 'C', 'C^2'], values: Object.fromEntries(p.runs.map((r, i) => { const z = (Number(r.x[p.factors[2].id]) - 60) / 20; return [r.id, 10 + 5 * z * z + 0.3 * Math.sin(i * 5)]; })) }] }, { ...a, terms: ['C', 'C^2'], values: Object.fromEntries(p.runs.map((r, i) => { const z = (Number(r.x[p.factors[2].id]) - 60) / 20; return [r.id, 10 + 5 * z * z + 0.3 * Math.sin(i * 5)]; })) });
+  assert.ok(!advice(p, a, c).some((n) => n.code === 'reduce' && /\bC\b/.test(n.en)));
 });

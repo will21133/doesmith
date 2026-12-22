@@ -6,7 +6,7 @@ import { Boundary } from './Boundary.tsx';
 import { fillFromTable } from '../../core/plan.ts';
 import { api, fileBase64 } from './api.ts';
 import { errText, getLang, L, setLang, t, useLang } from './i18n.ts';
-import { Menu, toast } from './ui.tsx';
+import { clearToasts, Menu, toast } from './ui.tsx';
 import { useProject, useProjectState, type ProjectState } from './state.ts';
 import { AIDialog, Logo, savedToast } from './dialogs.tsx';
 import { DesignPage } from './DesignPage.tsx';
@@ -31,7 +31,7 @@ export interface Ctx {
   setResp: (id: string) => void;
 }
 
-export const filled = (p: Project) => p.runs.filter((r) => !r.excluded && p.responses.some((q) => typeof q.values[r.id] === 'number')).length;
+export const filled = (p: Project) => p.runs.filter((r) => !r.excluded && p.responses.every((q) => typeof q.values[r.id] === 'number')).length;
 
 export function Workspace({ id, onClose }: { id: string; onClose: () => void }) {
   useLang();
@@ -53,9 +53,11 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
   useProject(s);
   const p = s.project;
   const done = filled(p);
-  const [step, go] = useState<Step>(() => (!p.runs.length ? 'design' : done < p.runs.length / 2 ? 'runs' : 'analyse'));
+  const [step, setStep] = useState<Step>(() => (!p.runs.length ? 'design' : done < p.runs.length / 2 ? 'runs' : 'analyse'));
+  const go = useCallback((x: Step) => (clearToasts(), setStep(x)), []);
   const [dialogNode, dialog] = useState<ReactNode>(null);
-  const [respId, setResp] = useState('');
+  const [respId, setRespId] = useState('');
+  const setResp = useCallback((x: string) => (clearToasts(), setRespId(x)), []);
   const fileRef = useRef<HTMLInputElement>(null);
   const resp = p.responses.some((r) => r.id === respId) ? respId : (p.responses[0]?.id ?? '');
 

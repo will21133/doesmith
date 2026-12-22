@@ -1,6 +1,9 @@
 // The next experiment: keep the factors that matter, write down where the others are held.
 import { useMemo, useState } from 'react';
-import { activeFactors } from '../../core/regress.ts';
+import { activeFactors, fitResponse } from '../../core/regress.ts';
+import { profile } from '../../core/analysis.ts';
+import { sig } from '../../core/report.ts';
+import { average } from './figures.tsx';
 import { asNumbers, followUp } from '../../core/plan.ts';
 import { LETTERS } from '../../core/terms.ts';
 import { api } from './api.ts';
@@ -11,6 +14,8 @@ import type { Ctx } from './Workspace.tsx';
 export function FollowUpDialog({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   const { p } = ctx;
   const active = useMemo(() => activeFactors(p), [p]);
+  // How much each factor moves each response over its range, by the present models
+  const moves = useMemo(() => p.factors.map((_, i) => p.responses.flatMap((r) => { try { const y = profile(fitResponse(p, r), p.factors, i, average(p.factors), 21).map((q) => q.y); const d = Math.max(...y) - Math.min(...y); return d > 1e-9 ? [`${r.name} ${sig(d, 2)}${r.unit ? ` ${r.unit}` : ''}`] : []; } catch { return []; } }).join(', ')), [p]);
   const [keep, setKeep] = useState<string[]>(active);
   const [held, setHeld] = useState<Record<string, number | string>>(() => Object.fromEntries(p.factors.map((f) => [f.id, asNumbers(f).type === 'numeric' ? Number(((f.low + f.high) / 2).toPrecision(6)) : f.levels[0]])));
   const [err, setErr] = useState('');
@@ -33,7 +38,7 @@ export function FollowUpDialog({ ctx, onClose }: { ctx: Ctx; onClose: () => void
     <Modal
       title={L('Next experiment', '后续试验')}
       onClose={onClose}
-      width={560}
+      width={680}
       footer={
         <>
           <button type="button" className="btn" onClick={onClose}>
@@ -53,6 +58,7 @@ export function FollowUpDialog({ ctx, onClose }: { ctx: Ctx; onClose: () => void
               <td>
                 <Check checked={keep.includes(f.id)} onChange={(on) => setKeep(on ? [...keep, f.id] : keep.filter((x) => x !== f.id))} label={`${LETTERS[i]} ${f.name}`} />
               </td>
+              <td className="muted small" title={L('Change of the predicted response over the range of this factor', '该因素在其范围内变化时，预测响应的变化幅度')}>{moves[i] ? L(`moves ${moves[i]}`, `影响 ${moves[i]}`) : L('no effect in the models', '模型中没有影响')}</td>
               <td className="muted small">{keep.includes(f.id) ? '' : L('hold at', '固定在')}</td>
               <td style={{ width: 150 }}>
                 {!keep.includes(f.id) &&

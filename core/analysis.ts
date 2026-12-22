@@ -120,7 +120,7 @@ export function goalProblem(r: Pick<Response, 'name' | 'goal'>, lo: number, hi: 
   if (g.kind === 'range' && (g.low === undefined || g.high === undefined)) return null;
   const L = g.low ?? lo;
   const H = g.high ?? hi;
-  if (L >= H) return new UserError(`${r.name}: the lower limit (${L}) must be below the upper limit (${H}).`, `${r.name}：下限（${L}）必须小于上限（${H}）。`);
+  if (L >= H) return new UserError(`${r.name}: the smaller limit (${L}) must be below the larger one (${H}).`, `${r.name}：较小的界限（${L}）必须小于较大的界限（${H}）。`);
   if (g.kind === 'target' && g.target !== undefined && (g.target < L || g.target > H)) return new UserError(`${r.name}: the target ${g.target} lies outside the limits ${L}–${H}.`, `${r.name}：目标值 ${g.target} 不在范围 ${L}–${H} 之内。`);
   return null;
 }
@@ -132,7 +132,7 @@ export interface Optimum {
   beyond: string[];
   solutions: Solution[];
   /** Best run actually measured, by the same criterion */
-  bestRun: { order: number; desirability: number; values: { name: string; value: number }[] } | null;
+  bestRun: { order: number; confirm: boolean; desirability: number; values: { name: string; value: number }[] } | null;
   fits: Map<string, Fit>;
 }
 
@@ -255,7 +255,7 @@ export function optimize(p: Project, count = 5): Optimum {
   }
   let bestRun: Optimum['bestRun'] = null;
   for (const run of p.runs) {
-    if (run.excluded || run.type === 'confirm' || used.some((r) => typeof r.values[run.id] !== 'number')) continue;
+    if (run.excluded || used.some((r) => typeof r.values[run.id] !== 'number')) continue;
     let s = 0;
     let w = 0;
     for (const r of used) {
@@ -264,7 +264,7 @@ export function optimize(p: Project, count = 5): Optimum {
       w += r.goal.importance;
     }
     const d = Math.exp(s / w);
-    if (!bestRun || d > bestRun.desirability) bestRun = { order: run.order, desirability: d < 1e-50 ? 0 : d, values: used.map((r) => ({ name: r.name, value: r.values[run.id]! })) };
+    if (!bestRun || d > bestRun.desirability) bestRun = { order: run.order, confirm: run.type === 'confirm', desirability: d < 1e-50 ? 0 : d, values: used.map((r) => ({ name: r.name, value: r.values[run.id]! })) };
   }
   return { solutions, bestRun, fits, free: F.filter((_, i) => !matters[i]).map((f) => f.name), beyond: F.filter((f, i) => matters[i] && f.type === 'numeric' && (range[i][0] < -1 - 1e-9 || range[i][1] > 1 + 1e-9)).map((f) => f.name) };
 }
@@ -431,7 +431,7 @@ export const factorAt = (f: Fit, t: string) => f.terms.findIndex((x) => termId(x
 export interface Confirmation {
   settings: Record<string, number | string>;
   runs: number[];
-  responses: { name: string; values: number[]; mean: number; predicted: number; /** Interval for the mean of this many runs */ interval: [number, number] | null; inside: boolean | null }[];
+  responses: { name: string; values: number[]; mean: number; predicted: number; /** Interval for the mean of this many runs */ interval: [number, number] | null; inside: boolean | null; /** Interval for single runs, and how many of them lie in it */ single: [number, number] | null; within: number; /** Runs that meet the limits set for the response; null without limits */ meet: number | null }[];
 }
 /** Confirmation runs grouped by settings, against what the models predict there. */
 export function confirmations(p: Project): Confirmation[] {
@@ -449,7 +449,9 @@ export function confirmations(p: Project): Confirmation[] {
       try {
         const q = predict(fitResponse(p, r), p.factors, codeRun(p.factors, runs[0]), 0.95, values.length);
         const mean = values.reduce((a, b) => a + b, 0) / values.length;
-        return [{ name: r.name, values, mean, predicted: q.mean, interval: q.pi, inside: q.pi ? mean >= q.pi[0] && mean <= q.pi[1] : null }];
+        const one = predict(fitResponse(p, r), p.factors, codeRun(p.factors, runs[0])).pi;
+        const { low, high } = setLimits(r);
+        return [{ name: r.name, values, mean, predicted: q.mean, interval: q.pi, inside: q.pi ? mean >= q.pi[0] && mean <= q.pi[1] : null, single: one, within: one ? values.filter((v) => v >= one[0] && v <= one[1]).length : values.length, meet: low === undefined && high === undefined ? null : values.filter((v) => v >= (low ?? -Infinity) && v <= (high ?? Infinity)).length }];
       } catch {
         return [];
       }

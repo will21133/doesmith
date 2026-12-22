@@ -27,6 +27,26 @@ export class ProjectState {
     this.id = id;
     this.project = project;
     this.rev = rev;
+    this.recall();
+  }
+
+  /** Undo survives a reload and a visit to another project, as long as nobody else changed the file meanwhile. */
+  private remember() {
+    try {
+      const text = JSON.stringify({ rev: this.rev, undo: this.undoStack.slice(-40), redo: this.redoStack.slice(-40) });
+      if (text.length < 4_000_000) sessionStorage.setItem(`undo:${this.id}`, text);
+      else sessionStorage.removeItem(`undo:${this.id}`);
+    } catch {
+      /* storage is full or unavailable: undo then lasts until the reload */
+    }
+  }
+  private recall() {
+    try {
+      const x = JSON.parse(sessionStorage.getItem(`undo:${this.id}`) ?? 'null');
+      if (x?.rev === this.rev) ((this.undoStack = x.undo), (this.redoStack = x.redo));
+    } catch {
+      /* nothing to recall */
+    }
   }
 
   subscribe = (f: () => void) => {
@@ -113,6 +133,7 @@ export class ProjectState {
         }
       }
       this.status = 'saved';
+      this.remember();
     } catch (e) {
       this.status = 'error';
       toast(`${t('saveFailed')}: ${errText(e)}`, 'error');

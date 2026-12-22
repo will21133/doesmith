@@ -77,7 +77,9 @@ export function Overlay({ p, fits, a, b, at, mark }: { p: Project; fits: Map<str
   const F = p.factors;
   const o = overlay(p, fits, a, b, at);
   if (!o) return null;
-  return <OverlayPlot o={o} x={factorAxis(F[a])} y={factorAxis(F[b])} points={slicePoints(p, a, b, at)} colors={Object.fromEntries(p.responses.map((r, i) => [r.id, LINES[i % LINES.length]]))} mark={mark ? { x: decode(F[a], mark[a]), y: decode(F[b], mark[b]) } : null} />;
+  const held = heldAt([...fits.values()], F, at, [a, b]);
+  const ax = factorAxis(F[a]);
+  return <OverlayPlot o={o} x={held.length && held.join(', ').length < 60 ? { ...ax, label: `${ax.label}   |   ${held.join(', ')}` } : ax} y={factorAxis(F[b])} points={slicePoints(p, a, b, at)} colors={Object.fromEntries(p.responses.map((r, i) => [r.id, LINES[i % LINES.length]]))} mark={mark ? { x: decode(F[a], mark[a]), y: decode(F[b], mark[b]) } : null} />;
 }
 export function Surface3D({ p, f, a, b, at, r }: { p: Project; f: Fit; a: number; b: number; at: number[]; r: Response }) {
   return <SurfacePlot g={surface(f, p.factors, a, b, at, 25)} x={factorAxis(p.factors[a])} y={factorAxis(p.factors[b])} zLabel={axisName(r)} />;
@@ -148,9 +150,9 @@ export const centre = (factors: Factor[]) => factors.map(() => 0);
 /** Middle of numeric factors and the average over categories (−1 stands for none in particular). */
 export const average = (factors: Factor[]) => factors.map((f) => (f.type === 'categorical' ? -1 : 0));
 /** The factors not on the axes, with the value they are held at. */
-export const heldAt = (f: Fit, factors: Factor[], at: number[], axes: number[]) =>
+export const heldAt = (f: Fit | Fit[], factors: Factor[], at: number[], axes: number[]) =>
   factors
-    .map((x, i) => (axes.includes(i) || !f.terms.some((t) => t[i]) ? '' : x.type === 'categorical' ? (at[i] < 0 ? '' : `${x.name} ${x.levels[at[i]]}`) : `${x.name} ${Number(decode(x, at[i]).toPrecision(4))}${x.unit ? ` ${x.unit}` : ''}`))
+    .map((x, i) => (axes.includes(i) || !(Array.isArray(f) ? f : [f]).some((q) => q.terms.some((t) => t[i])) ? '' : x.type === 'categorical' ? (at[i] < 0 ? '' : `${x.name} ${x.levels[at[i]]}`) : `${x.name} ${Number(decode(x, at[i]).toPrecision(4))}${x.unit ? ` ${x.unit}` : ''}`))
     .filter(Boolean);
 
 // ---------- For the Word report ----------
@@ -201,7 +203,7 @@ export async function reportFigures(p: Project): Promise<{ title: string; data: 
     const pair = first ? topPair(o.fits.get(first.id)!, p.factors) : null;
     const x = o.solutions[0]?.coded;
     if (pair && x && overlay(p, o.fits, pair[0], pair[1], x, 5)) {
-      const held = heldAt(o.fits.get(first!.id)!, p.factors, x, pair);
+      const held = heldAt([...o.fits.values()], p.factors, x, pair);
       out.push({ title: L(`Overlay plot: green where all limits are met, dark green also for 95% of single runs; the cross marks the suggested settings${held.length ? `; ${held.join(', ')}` : ''}`, `叠加图：绿色为所有限制都满足的区域，深绿色为 95% 的单次试验也满足；十字为推荐条件${held.length ? `；${held.join('，')}` : ''}`), ...(await raster(<Overlay p={p} fits={o.fits} a={pair[0]} b={pair[1]} at={x} mark={x} />)) });
     }
   } catch {

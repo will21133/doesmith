@@ -1,6 +1,6 @@
 // Files for the researcher: run sheet, tables in Word and Excel, report text, an R script.
 import { APP_VERSION, FILE_EXT, UserError, type Project, type Response } from '../core/model.ts';
-import { coefTable, designName, equations, factorTable, methodsText, optimumTable, resultText, confirmationText, rScript, runTable, tables, type Table } from '../core/report.ts';
+import { coefTable, designName, equations, factorTable, methodsText, residualTable, optimumTable, resultText, confirmationText, rScript, runTable, tables, type Table } from '../core/report.ts';
 import { fitResponse } from '../core/regress.ts';
 import { escapeXml } from '../core/xml.ts';
 import { zip } from './zip.ts';
@@ -211,17 +211,20 @@ export function makeExport(p: Project, kind: ExportKind, o: ExportInput): { file
   const stamp = L(lang, `DOEsmith ${APP_VERSION}, ${today()}`, `DOEsmith ${APP_VERSION}，${today()}`);
   if (kind !== 'project' && !p.runs.length) throw new UserError('Create a design first.', '请先生成设计。');
   const runs = runTable(p, lang);
+  const blank = runTable(p, lang, { note: true });
+  const held = p.constants ? L(lang, `Keep the same in all runs: ${p.constants}`, `所有试验保持不变：${p.constants}`) : '';
   const done = p.responses.filter(hasResults);
   if ((kind === 'docx' || kind === 'xlsx') && !done.length) throw new UserError('Enter results first, or export the run sheet.', '请先填写结果，或导出试验记录表。');
   switch (kind) {
     case 'runsheet-xlsx':
-      return { fileName: `${p.name} ${L(lang, 'run sheet', '试验记录表')}.xlsx`, data: writeXlsx([{ ...sheet(runs), widths: runs.rows[0].map((h) => Math.max(9, Math.min(26, [...h].length + 4))) }, sheet(factorTable(p, lang))]) };
+      return { fileName: `${p.name} ${L(lang, 'run sheet', '试验记录表')}.xlsx`, data: writeXlsx([{ ...sheet({ ...blank, note: [held, blank.note].filter(Boolean).join('. ') || undefined }), widths: blank.rows[0].map((h, i) => (i === blank.rows[0].length - 1 ? 30 : Math.max(9, Math.min(26, [...h].length + 4)))) }, sheet({ ...factorTable(p, lang), ...(held ? { note: held } : {}) })]) };
     case 'runsheet-docx':
-      return { fileName: `${p.name} ${L(lang, 'run sheet', '试验记录表')}.docx`, data: writeDocx([{ kind: 'title', text: p.name }, { kind: 'note', text: `${designName(p, lang)} · ${stamp}` }, { kind: 'table', rows: factorTable(p, lang).rows }, { kind: 'h2', text: runs.title }, { kind: 'table', rows: runs.rows }, { kind: 'p', text: L(lang, 'Do the runs in this order. The random order protects against drifts over time.', '请按这个次序做试验。随机次序可以避免时间漂移的影响。') }], lang) };
+      return { fileName: `${p.name} ${L(lang, 'run sheet', '试验记录表')}.docx`, data: writeDocx([{ kind: 'title', text: p.name }, { kind: 'note', text: `${designName(p, lang)} · ${stamp}` }, { kind: 'p', text: L(lang, 'Date: ____________     Done by: ____________', '日期：____________     操作者：____________') }, ...(held ? [{ kind: 'p' as const, text: held }] : []), { kind: 'table', rows: factorTable(p, lang).rows }, { kind: 'h2', text: blank.title }, { kind: 'table', rows: blank.rows }, { kind: 'p', text: L(lang, 'Do the runs in this order. The random order protects against drifts over time.', '请按这个次序做试验。随机次序可以避免时间漂移的影响。') }], lang) };
     case 'docx': {
       const blocks: Block[] = [{ kind: 'title', text: p.name }, { kind: 'note', text: stamp }];
+      let nt = 0;
       const add = (t: Table) => {
-        blocks.push({ kind: 'h2', text: t.title }, { kind: 'table', rows: t.rows });
+        blocks.push({ kind: 'h2', text: `${L(lang, 'Table', '表')} ${++nt}. ${t.title}` }, { kind: 'table', rows: t.rows });
         if (t.note) blocks.push({ kind: 'note', text: t.note });
       };
       blocks.push({ kind: 'p', text: methodsText(p, lang) });
@@ -239,13 +242,13 @@ export function makeExport(p: Project, kind: ExportKind, o: ExportInput): { file
       }
       const opt = optimumTable(p, lang);
       if (opt) add(opt);
-      for (const f of o.figures ?? []) blocks.push({ kind: 'image', data: f.data, w: f.w, h: f.h }, { kind: 'note', text: f.title });
+      (o.figures ?? []).forEach((f, i) => blocks.push({ kind: 'image', data: f.data, w: f.w, h: f.h }, { kind: 'note', text: `${L(lang, 'Figure', '图')} ${i + 1}. ${f.title}` }));
       return { fileName: `${p.name} ${L(lang, 'report', '报告')}.docx`, data: writeDocx(blocks, lang) };
     }
     case 'xlsx': {
       const opt = optimumTable(p, lang);
       const list: Sheet[] = [sheet(runs), sheet(factorTable(p, lang))];
-      for (const r of done) for (const t of tables(p, r, lang)) list.push(sheet({ ...t, sheet: `${(t.sheet ?? t.title).slice(0, 30 - Math.min(14, r.name.length))} ${r.name}` }));
+      for (const r of done) for (const t of [...tables(p, r, lang), residualTable(r, fitResponse(p, r), lang)]) list.push(sheet({ ...t, sheet: `${(t.sheet ?? t.title).slice(0, 30 - Math.min(14, r.name.length))} ${r.name}` }));
       if (opt) list.push(sheet(opt));
       return { fileName: `${p.name} ${L(lang, 'results', '结果')}.xlsx`, data: writeXlsx(list) };
     }

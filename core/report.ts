@@ -31,6 +31,9 @@ export const pText = (p: number | null | undefined) => (p === null || p === unde
 const pEq = (p: number | null) => (p === null ? '' : p < 0.0001 ? 'p < 0.0001' : `p = ${p < 0.001 ? p.toFixed(4) : p.toFixed(3)}`);
 const unit = (r: { name: string; unit: string }) => (r.unit ? `${r.name} (${r.unit})` : r.name);
 
+/** A two-level design that was extended later */
+const axial = (p: Project, zh: boolean) => (p.runs.some((r) => r.type === 'axial') ? (zh ? '（已追加轴点）' : ' extended with axial runs') : '');
+
 export function designName(p: Project, lang: Lang): string {
   const zh = lang === 'zh';
   const d = p.design;
@@ -38,9 +41,9 @@ export function designName(p: Project, lang: Lang): string {
   if (!d) return zh ? '尚未设计' : 'No design yet';
   switch (d.kind) {
     case 'full':
-      return zh ? '全因子设计' : 'Full factorial';
+      return (zh ? '全因子设计' : 'Full factorial') + axial(p, zh);
     case 'fractional':
-      return zh ? `二水平部分析因设计（2^(${k}−${k - Math.log2(d.runs ?? 1 << k)})）` : `Two-level fractional factorial, 2^(${k}−${k - Math.log2(d.runs ?? 1 << k)})`;
+      return zh ? `二水平部分析因设计（2^(${k}−${k - Math.log2(d.runs ?? 1 << k)})）${axial(p, zh)}` : `Two-level fractional factorial, 2^(${k}−${k - Math.log2(d.runs ?? 1 << k)})${axial(p, zh)}`;
     case 'pb':
       return zh ? 'Plackett–Burman 设计' : 'Plackett–Burman design';
     case 'ccd':
@@ -69,14 +72,17 @@ export function factorTable(p: Project, lang: Lang): Table {
   };
 }
 
-export function runTable(p: Project, lang: Lang): Table {
+/** `note`: an empty column for remarks in the laboratory. */
+export function runTable(p: Project, lang: Lang, o: { note?: boolean } = {}): Table {
   const zh = lang === 'zh';
+  // As many decimals as the most exact value of each response
+  const dec = p.responses.map((q) => { const v = Object.values(q.values).filter((x): x is number => typeof x === 'number'); return v.some((x) => /e/.test(String(x))) ? null : Math.min(6, Math.max(0, ...v.map((x) => String(x).split('.')[1]?.length ?? 0))); });
   const blocks = new Set(p.runs.map((r) => r.block)).size > 1;
   return {
     title: zh ? '试验方案与结果' : 'Runs and results',
     rows: [
-      [zh ? '试验次序' : 'Run', zh ? '标准序' : 'Std', ...(blocks ? [zh ? '区组' : 'Block'] : []), ...p.factors.map(unit), ...p.responses.map(unit)],
-      ...[...p.runs].sort((a, b) => a.order - b.order).map((r) => [String(r.order) + (r.excluded ? (zh ? '（剔除）' : ' (excluded)') : r.type === 'confirm' ? (zh ? '（验证）' : ' (confirmation)') : ''), String(r.std), ...(blocks ? [String(r.block + 1)] : []), ...p.factors.map((f) => setting(r.x[f.id])), ...p.responses.map((q) => { const v = q.values[r.id]; return v === null || v === undefined ? '' : String(v); })]),
+      [zh ? '试验次序' : 'Run', zh ? '标准序' : 'Std', ...(blocks ? [zh ? '区组' : 'Block'] : []), ...p.factors.map(unit), ...p.responses.map(unit), ...(o.note ? [zh ? '备注' : 'Note'] : [])],
+      ...[...p.runs].sort((a, b) => a.order - b.order).map((r) => [String(r.order) + (r.excluded ? (zh ? '（剔除）' : ' (excluded)') : r.type === 'confirm' ? (zh ? '（验证）' : ' (confirmation)') : ''), String(r.std), ...(blocks ? [String(r.block + 1)] : []), ...p.factors.map((f) => setting(r.x[f.id])), ...p.responses.map((q) => { const v = q.values[r.id]; return v === null || v === undefined ? '' : dec[p.responses.indexOf(q)] === null ? String(v) : v.toFixed(dec[p.responses.indexOf(q)]!); }), ...(o.note ? [''] : [])]),
     ],
     ...(p.runs.some((r) => r.excluded || r.note) ? { note: [...p.runs].sort((a, b) => a.order - b.order).filter((r) => r.excluded || r.note).map((r) => `${zh ? `第 ${r.order} 次` : `Run ${r.order}`}${r.excluded ? (zh ? '已剔除' : ' left out') : ''}: ${r.note || (zh ? '未注明原因' : 'no reason given')}`).join(zh ? '；' : '; ') } : {}),
   };
@@ -163,15 +169,17 @@ export function advice(p: Project, r: Response, f: Fit): Advice[] {
     else add('warn', 'model', 'The model is not significant: these factors do not explain the results better than chance.', '模型不显著：这些因素对结果的解释并不比偶然更好。');
   }
   if (f.lofP !== null && f.lofP < 0.05) add('warn', 'lof', 'Lack of fit is significant: the model misses part of the pattern. Consider a higher-order model, a transformation, or a typing error in the results.', '失拟项显著：模型没有抓住部分规律。可以考虑更高阶的模型、变换响应，或检查数据是否录错。');
-  if (f.r2pred !== null && f.r2adj !== null && f.r2adj - f.r2pred > 0.2) add('warn', 'pred', `Predicted R² (${num(f.r2pred, 2)}) is much lower than adjusted R² (${num(f.r2adj, 2)}): the model may be over-fitted. Remove terms that are not significant, or look for an outlier.`, `预测 R²（${num(f.r2pred, 2)}）远低于调整 R²（${num(f.r2adj, 2)}）：模型可能过拟合。请删去不显著的项，或检查异常值。`);
+  if (f.terms.length && f.r2pred !== null && f.r2adj !== null && f.r2adj - f.r2pred > 0.2) add('warn', 'pred', `Predicted R² (${num(f.r2pred, 2)}) is much lower than adjusted R² (${num(f.r2adj, 2)}): the model may be over-fitted. Remove terms that are not significant, or look for an outlier.`, `预测 R²（${num(f.r2pred, 2)}）远低于调整 R²（${num(f.r2adj, 2)}）：模型可能过拟合。请删去不显著的项，或检查异常值。`);
   if (f.adeqPrecision !== null && f.adeqPrecision < 4) add('warn', 'precision', 'Adequate precision is below 4: the signal is too weak compared with the noise to use the model for predictions.', '精密度低于 4：信号相对噪声太弱，不适合用模型做预测。');
-  const drop = f.anova.filter((a) => a.p !== null && a.p > 0.1 && !ROWS[a.key]);
+  // A main effect stays while its interaction or square is in the model
+  const held = (key: string) => { const t = f.terms.find((x) => termId(x) === key); return !!t && f.terms.some((u) => u !== t && t.every((e, i) => e <= u[i])); };
+  const drop = f.anova.filter((a) => a.p !== null && a.p > 0.1 && !ROWS[a.key] && !held(a.key));
   if (drop.length && f.dfResidual > 0 && f.terms.length > 2) add('info', 'reduce', `Not significant (p > 0.1): ${drop.map((a) => a.label).join(', ')}. The model can be reduced.`, `不显著（p > 0.1）：${drop.map((a) => a.label).join('、')}。可以精简模型。`);
   const sq = f.dropped.filter((t) => t.some((e) => e > 1));
   if (f.curvature && sq.length) add('info', 'squares', `${sq.map(termName).join(', ')} cannot be told apart with two settings and centre points: one test of curvature is all these runs allow.`, `只有两个水平加中心点时，${sq.map(termName).join('、')} 无法区分，只能对弯曲做一个总的检验。`);
   else if (f.dropped.length) add('info', 'alias', `This design cannot separate ${f.dropped.slice(0, 8).map(termName).join(', ')}${f.dropped.length > 8 ? ', …' : ''} from other terms, so they were left out.`, `这个设计无法把 ${f.dropped.slice(0, 8).map(termName).join('、')}${f.dropped.length > 8 ? ' 等' : ''} 与其他项区分开，已略去。`);
   const conf = confounded(p, f);
-  if (conf.length) add('info', 'confounded', `These runs cannot tell apart: ${conf.slice(0, 6).join('; ')}. A significant one may be any of them; subject knowledge or more runs must decide (Add runs → fold-over on one of these factors).`, `这些试验分不开以下效应：${conf.slice(0, 6).join('；')}。显著的可能是其中任何一个，要靠专业知识，或追加试验来判断（“追加试验”→对其中一个因素折叠）。`);
+  if (conf.length) add('info', 'confounded', `These runs cannot tell apart: ${conf.slice(0, 8).join('; ')}${conf.length > 8 ? ` and ${conf.length - 8} more groups` : ''}. A significant one may be any of them; subject knowledge or more runs must decide (Add runs → fold-over on one of these factors).`, `这些试验分不开以下效应：${conf.slice(0, 8).join('；')}${conf.length > 8 ? ` 等 ${conf.length} 组` : ''}。显著的可能是其中任何一个，要靠专业知识，或追加试验来判断（“追加试验”→对其中一个因素折叠）。`);
   const miss = p.runs.filter((x) => !x.excluded && x.type !== 'confirm' && typeof r.values[x.id] !== 'number').length;
   if (miss) add('info', 'missing', `${miss} run${miss > 1 ? 's have' : ' has'} no result for ${r.name} and ${miss > 1 ? 'are' : 'is'} not used.`, `有 ${miss} 次试验没有 ${r.name} 的结果，未使用。`);
   return out;
@@ -222,7 +230,9 @@ export function methodsText(p: Project, lang: Lang): string {
   if (p.power && !custom) {
     try {
       const w = power(p.factors, base.filter((x) => x.block === 0 || nb === (p.design?.blocks ?? 1)), defaultModel(p), p.power.signal / p.power.noise, { alpha: p.alphaLevel })?.worst.find((x) => x.kind === 'main');
-      if (w) out.push(zh ? `按重复试验标准差 ${p.power.noise} 估计，该设计有 ${Math.floor(w.power * 100)}% 的功效发现 ${p.power.signal} 的主效应（α = ${p.alphaLevel}）。` : `Assuming a standard deviation of ${p.power.noise} between repeats, the design had ${Math.floor(w.power * 100)}% power to detect a main effect of ${p.power.signal} (α = ${p.alphaLevel}).`);
+      const q = w && (p.responses.find((x) => x.id === p.power!.response) ?? p.responses[0]);
+      const pc = !w ? '' : w.power > 0.995 ? (zh ? '99% 以上' : 'more than 99%') : `${Math.round(w.power * 100)}%`;
+      if (q) out.push(zh ? `按 ${q.name} 重复试验标准差 ${p.power.noise}${q.unit ? ` ${q.unit}` : ''} 估计，该设计有 ${pc} 的功效发现 ${q.name} ${p.power.signal}${q.unit ? ` ${q.unit}` : ''} 的主效应（α = ${p.alphaLevel}）。` : `Assuming a standard deviation of ${p.power.noise}${q.unit ? ` ${q.unit}` : ''} between repeats, the design had ${pc} power to detect a main effect of ${p.power.signal}${q.unit ? ` ${q.unit}` : ''} on ${q.name} (α = ${p.alphaLevel}).`);
     } catch {
       /* a design without error degrees of freedom has no power to report */
     }
@@ -298,7 +308,11 @@ export function confirmationText(p: Project, lang: Lang): string {
     .map((c) => {
       const at = Object.entries(c.settings).map(([k, v]) => `${k} ${setting(v)}`).join(zh ? '，' : ', ');
       const rs = c.responses.map((q) => (zh ? `${q.name} 平均 ${sig(q.mean)}，预测 ${sig(q.predicted)}${q.interval ? `，${q.values.length} 次平均的 95% 预测区间 ${sig(q.interval[0])}–${sig(q.interval[1])}，${q.inside ? '相符' : '不相符'}` : ''}` : `${q.name} averaged ${sig(q.mean)} against a prediction of ${sig(q.predicted)}${q.interval ? ` (95% prediction interval for the mean of ${q.values.length}: ${sig(q.interval[0])} to ${sig(q.interval[1])}), ${q.inside ? 'in agreement' : 'not in agreement'}` : ''}`));
-      return zh ? `在 ${at} 条件下做了 ${c.runs.length} 次验证试验：${rs.join('；')}。` : `${c.runs.length} confirmation run${c.runs.length > 1 ? 's' : ''} at ${at}: ${rs.join('; ')}.`;
+      // Single runs scatter more than their mean; about one in twenty lies outside its interval by chance
+      const single = c.responses.filter((q) => q.single && q.within < q.values.length).map((q) => (zh ? `${q.name} 有 ${q.values.length - q.within} 次单次结果超出单次试验的区间 ${sig(q.single![0])}–${sig(q.single![1])}` : `${q.values.length - q.within} of ${q.values.length} single results for ${q.name} lay outside the interval for single runs (${sig(q.single![0])} to ${sig(q.single![1])})`));
+      const lim = c.responses.filter((q) => q.meet !== null);
+      const met = lim.length ? (lim.every((q) => q.meet === q.values.length) ? (zh ? '所有验证试验都满足设定的限制。' : ' All confirmation runs met the limits set.') : zh ? `设定的限制：${lim.map((q) => `${q.name} ${q.meet}/${q.values.length} 次满足`).join('，')}。` : ` Limits met: ${lim.map((q) => `${q.name} in ${q.meet} of ${q.values.length} runs`).join(', ')}.`) : '';
+      return zh ? `在 ${at} 条件下做了 ${c.runs.length} 次验证试验：${rs.join('；')}。${single.length ? `${single.join('；')}。` : ''}${met}` : `${c.runs.length} confirmation run${c.runs.length > 1 ? 's' : ''} at ${at}: ${rs.join('; ')}.${single.length ? ` ${single.join('; ')}.` : ''}${met}`;
     })
     .join(zh ? '' : ' ');
 }
@@ -341,7 +355,7 @@ export function optimumTable(p: Project, lang: Lang): Table | null {
     title: zh ? '优化方案' : 'Suggested settings',
     sheet: zh ? '优化方案' : 'Suggested settings',
     rows: [['', ...p.factors.map(unit), ...rs.flatMap((r) => [unit(r), zh ? '95% 预测区间' : '95% PI']), zh ? '满意度' : 'Desirability'], ...o.solutions.map((s, i) => [String(i + 1), ...p.factors.map((f) => (typeof s.x[f.id] === 'number' ? sig(s.x[f.id] as number) : String(s.x[f.id]))), ...s.responses.flatMap((q) => [sig(q.prediction.mean), q.prediction.pi ? `[${sig(q.prediction.pi[0])}, ${sig(q.prediction.pi[1])}]` : '–']), num(s.desirability, 3)])],
-    note: `${zh ? '目标：' : 'Goals: '}${goalsText(p, lang)}${confirmations(p).some((c) => c.responses.length) ? '' : zh ? ' 请在建议的条件下做几次验证试验；每次结果应落在预测区间内。' : ' Confirm the suggestion with a few new runs: each result should fall within the prediction interval.'}${o.free.length ? (zh ? ` 模型与 ${o.free.join('、')} 无关，可任意取值。` : ` The models do not depend on ${o.free.join(', ')}: any setting will do.`) : ''}${o.beyond.length ? (zh ? ` ${o.beyond.join('、')} 的允许范围超出了试验范围，结果是外推。` : ` The settings allowed for ${o.beyond.join(', ')} go beyond the experiment: this is extrapolation.`) : ''}`,
+    note: `${zh ? '目标：' : 'Goals: '}${goalsText(p, lang)}${confirmations(p).some((c) => c.responses.length) ? '' : zh ? ' 请在建议的条件下做几次验证试验；每次结果应落在预测区间内。' : ' Confirm the suggestion with a few new runs: each result should fall within the prediction interval.'}${o.free.length ? (zh ? ` 有目标的响应与 ${o.free.join('、')} 无关，可任意取值。` : ` The responses with a goal do not depend on ${o.free.join(', ')}: any setting will do for them.`) : ''}${o.beyond.length ? (zh ? ` ${o.beyond.join('、')} 的允许范围超出了试验范围，结果是外推。` : ` The settings allowed for ${o.beyond.join(', ')} go beyond the experiment: this is extrapolation.`) : ''}`,
   };
 }
 
@@ -354,8 +368,23 @@ export function rangeTable(p: Project, r: Response, lang: Lang): Table {
   for (let l = 0; l < L; l++) rows.push([`k${l + 1}`, ...a.rows.map((x) => (x.levels[l] ? `${sig(x.levels[l].mean, 4)}` : ''))]);
   rows.push([zh ? '极差 R' : 'Range R', ...a.rows.map((x) => sig(x.range, 4))]);
   rows.push([zh ? '主次' : 'Rank', ...a.rows.map((x) => String(x.rank))]);
+  if (['max', 'min'].includes(a.goal) && a.rows.every((x) => x.levels.every((l) => l.sn !== null))) {
+    for (let l = 0; l < L; l++) rows.push([`S/N ${l + 1}`, ...a.rows.map((x) => (x.levels[l] ? num(x.levels[l].sn, 2) : ''))]);
+    rows.push([zh ? 'S/N 极差' : 'S/N range', ...a.rows.map((x) => num(Math.max(...x.levels.map((l) => l.sn!)) - Math.min(...x.levels.map((l) => l.sn!)), 2))]);
+  }
   if (a.rows.every((x) => x.best)) rows.push([zh ? '优水平' : 'Best setting', ...a.rows.map((x) => x.best!)]);
-  return { title: zh ? `极差分析：${r.name}` : `Range analysis: ${r.name}`, sheet: zh ? '极差分析' : 'Range analysis', rows, note: `${zh ? 'K：各水平结果之和；k：平均值；R：k 的最大与最小之差。主次顺序：' : 'K: sum of the results at each setting; k: their mean; R: largest minus smallest k. Order of importance: '}${a.order}${zh ? '。' : '.'}${a.balanced ? '' : zh ? ' 各水平的试验次数不同，请以方差分析为准。' : ' The settings were not used equally often: rely on the analysis of variance.'}${['array', 'full', 'custom'].includes(p.design?.kind ?? '') ? '' : zh ? ' 极差分析适用于正交试验；这个设计请看方差分析和响应面。' : ' Range analysis is meant for orthogonal arrays; for this design use the analysis of variance and the surface.'}` };
+  return { title: zh ? `极差分析：${r.name}` : `Range analysis: ${r.name}`, sheet: zh ? '极差分析' : 'Range analysis', rows, note: `${zh ? 'K：各水平结果之和；k：平均值；R：k 的最大与最小之差。主次顺序：' : 'K: sum of the results at each setting; k: their mean; R: largest minus smallest k. Order of importance: '}${a.order}${zh ? '。' : '.'}${['max', 'min'].includes(a.goal) ? (zh ? ` S/N：信噪比（dB，${a.goal === 'max' ? '望大' : '望小'}特性），越大越好。` : ` S/N: signal-to-noise ratio in dB (${a.goal === 'max' ? 'larger is better' : 'smaller is better'}); a larger ratio is better.`) : ''}${a.balanced ? '' : zh ? ' 各水平的试验次数不同，请以方差分析为准。' : ' The settings were not used equally often: rely on the analysis of variance.'}${['array', 'full', 'custom'].includes(p.design?.kind ?? '') ? '' : zh ? ' 极差分析适用于正交试验；这个设计请看方差分析和响应面。' : ' Range analysis is meant for orthogonal arrays; for this design use the analysis of variance and the surface.'}` };
+}
+
+/** Fitted values and case statistics of every run. */
+export function residualTable(r: Response, f: Fit, lang: Lang): Table {
+  const zh = lang === 'zh';
+  return {
+    title: zh ? `残差：${r.name}` : `Residuals: ${r.name}`,
+    sheet: zh ? '残差' : 'Residuals',
+    rows: [zh ? ['次序', '实际值', '预测值', '残差', '杠杆值', '学生化残差', 'Cook 距离'] : ['Run', 'Actual', 'Predicted', 'Residual', 'Leverage', 'Studentised', "Cook's distance"], ...f.runs.map((x) => [String(x.order), sig(x.actual, 5), sig(x.predicted, 5), sig(x.residual, 3), num(x.leverage, 3), num(x.rstudent ?? x.student, 2), num(x.cook, 3)])],
+    ...(f.transform !== 'none' ? { note: zh ? '数值为变换后的尺度。' : 'Values on the transformed scale.' } : {}),
+  };
 }
 
 /** All tables of one response. */

@@ -37,6 +37,7 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
   }, [p]);
   const [pick, setPick] = useState(0);
   const [free, setFree] = useState<number[] | null>(null);
+  const [axes, setAxes] = useState<[number, number] | null>(null);
   const sols = opt.o?.solutions ?? [];
   const sol = sols[Math.min(pick, sols.length - 1)];
   const x = free ?? sol?.coded ?? G.centre(p.factors);
@@ -74,10 +75,41 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
   };
   const plotResp = ready.find((r) => r.goal.kind !== 'none' && fits.has(r.id)) ?? ready[0];
   const pf = fits.get(plotResp.id);
-  const pair = pf ? G.topPair(pf, p.factors) : null;
+  const best = pf ? G.topPair(pf, p.factors) : null;
+  const pair = axes && axes[0] !== axes[1] ? axes : best;
+  const nums = p.factors.map((f, i) => (f.type === 'numeric' ? i : -1)).filter((i) => i >= 0);
   const hasOverlay = !!pair && !!overlay(p, fits, pair[0], pair[1], x, 3);
   const room = opt.o ? windows(p, fits, x) : [];
   const warn = ready.filter((r) => r.goal.kind !== 'none').flatMap((r) => (fits.has(r.id) ? advice(p, r, fits.get(r.id)!).filter((a) => a.level === 'warn' && ['outlier', 'curvature', 'lof', 'model', 'pred', 'precision', 'saturated'].includes(a.code)).map((a) => ({ ...a, en: `${r.name}: ${a.en}`, zh: `${r.name}：${a.zh}` })) : []));
+  const card = (s: (typeof sols)[number], i: number) => (
+            <div key={i} role="button" tabIndex={0} className={`solution${!free && i === Math.min(pick, sols.length - 1) ? ' on' : ''}`} onClick={() => (setPick(i), setFree(null))} onKeyDown={(e) => e.key === 'Enter' && (setPick(i), setFree(null))}>
+              <div className="top">
+                <span>{i ? L(`Alternative ${i}`, `备选 ${i}`) : s.desirability > 0 ? L('Recommended', '推荐') : L('Closest compromise', '最接近的折中')}</span>
+                <span title={L('Overall desirability from 0 to 1', '综合满意度，0 到 1')}>{L('desirability', '满意度')} {num(s.desirability, 3)}</span>
+              </div>
+              <dl>
+                {p.factors.map((f) => (
+                  <div key={f.id} style={{ display: 'contents' }}>
+                    <dt>{f.name}</dt>
+                    <dd>
+                      <b>{typeof s.x[f.id] === 'number' ? sig(s.x[f.id] as number) : s.x[f.id]}</b> {f.unit}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <hr />
+              <dl>
+                {s.responses.map((q) => (
+                  <div key={q.id} style={{ display: 'contents' }}>
+                    <dt>{q.name}</dt>
+                    <dd>
+                      <b>{sig(q.prediction.mean)}</b> {p.responses.find((r) => r.id === q.id)?.unit} {q.prediction.pi && <span className="muted">{L('95% of new runs', '95% 的新试验落在')}: {sig(q.prediction.pi[0])} – {sig(q.prediction.pi[1])}</span>}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          );
   return (
     <div className="page">
       <div className="optim">
@@ -126,6 +158,13 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
           })}
           <h3>{L('Settings that may be used', '允许的取值')}</h3>
           <table className="factor-table">
+            <thead>
+              <tr>
+                <th>{L('Factor', '因素')}</th>
+                <th>{L('at least', '不低于')}</th>
+                <th>{L('at most', '不高于')}</th>
+              </tr>
+            </thead>
             <tbody>
               {p.factors.map((f) => {
                 const l = p.limits[f.id] ?? {};
@@ -156,44 +195,16 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
         <div>
           <h2>{L('Best settings', '最佳条件')}</h2>
           {opt.err && <p className="muted">{opt.err}</p>}
-          {sols[0]?.desirability === 0 && <p className="error">{L('No settings meet all goals at once. This is the closest compromise; relax a limit or drop a goal.', '没有条件能同时满足所有目标。下面是最接近的折中；请放宽范围或去掉某个目标。')}</p>}
+          {sols[0]?.desirability === 0 && <p className="error">{L('No settings meet all goals at once. This is the closest compromise; relax a limit or drop a goal.', '没有条件能同时满足所有目标。下面是最接近的折中；请放宽范围或去掉某个目标。')} {L('Not met: ', '未满足：')}{sols[0].responses.filter((q) => q.desirability === 0).map((q) => q.name).join(', ')}.</p>}
           <Notes list={warn} />
           {opt.o && opt.o.beyond.length > 0 && <p className="error">{L(`The limits for ${opt.o.beyond.join(', ')} go beyond the experiment. There the model is a guess: do not rely on it without new runs.`, `${opt.o.beyond.join('、')} 的允许范围超出了试验范围，那里的预测只是推测，不做新试验就不能依赖。`)}</p>}
-          {opt.o && opt.o.free.length > 0 && <p className="muted small">{L(`The models do not depend on ${opt.o.free.join(', ')}: choose the cheapest setting.`, `模型与 ${opt.o.free.join('、')} 无关：选最省事的取值即可。`)}</p>}
+          {opt.o && opt.o.free.length > 0 && <p className="muted small">{L(`The responses with a goal do not depend on ${opt.o.free.join(', ')}. If the other responses do not matter, choose the cheapest setting.`, `有目标的响应与 ${opt.o.free.join('、')} 无关。如果不在意其他响应，选最省事的取值即可。`)}</p>}
           {sol && sol.desirability > 0 && sol.responses.some((q) => { const g = p.responses.find((r) => r.id === q.id)!.goal; const i = q.prediction.pi; return g.kind === 'range' && i && ((g.high !== undefined && i[1] > g.high) || (g.low !== undefined && i[0] < g.low)); }) && <p className="error">{L('At these settings single results will often miss a limit, because the prediction sits close to it. Set a stricter limit to stay on the safe side.', '在这些条件下，单次结果常会超出限制，因为预测值紧贴界限。要留余地，请把限制设得更严。')}</p>}
-          {sols.map((s, i) => (
-            <div key={i} role="button" tabIndex={0} className={`solution${!free && i === Math.min(pick, sols.length - 1) ? ' on' : ''}`} onClick={() => (setPick(i), setFree(null))} onKeyDown={(e) => e.key === 'Enter' && (setPick(i), setFree(null))}>
-              <div className="top">
-                <span>{i ? L(`Alternative ${i}`, `备选 ${i}`) : L('Recommended', '推荐')}</span>
-                <span title={L('Overall desirability from 0 to 1', '综合满意度，0 到 1')}>{L('desirability', '满意度')} {num(s.desirability, 3)}</span>
-              </div>
-              <dl>
-                {p.factors.map((f) => (
-                  <div key={f.id} style={{ display: 'contents' }}>
-                    <dt>{f.name}</dt>
-                    <dd>
-                      <b>{typeof s.x[f.id] === 'number' ? sig(s.x[f.id] as number) : s.x[f.id]}</b> {f.unit}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-              <hr />
-              <dl>
-                {s.responses.map((q) => (
-                  <div key={q.id} style={{ display: 'contents' }}>
-                    <dt>{q.name}</dt>
-                    <dd>
-                      <b>{sig(q.prediction.mean)}</b> {p.responses.find((r) => r.id === q.id)?.unit} {q.prediction.pi && <span className="muted">{L('95% of new runs', '95% 的新试验落在')}: {sig(q.prediction.pi[0])} – {sig(q.prediction.pi[1])}</span>}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          ))}
-          {opt.o?.bestRun && opt.o.bestRun.desirability > 0 && <p className="muted small">{L(`Best run so far: run ${opt.o.bestRun.order} (${opt.o.bestRun.values.map((v) => `${v.name} ${v.value}`).join(', ')}), desirability ${num(opt.o.bestRun.desirability, 3)}.`, `已做试验中最好的是第 ${opt.o.bestRun.order} 次（${opt.o.bestRun.values.map((v) => `${v.name} ${v.value}`).join('，')}），满意度 ${num(opt.o.bestRun.desirability, 3)}。`)}</p>}
+          {sols[0] && card(sols[0], 0)}
+          {opt.o?.bestRun && opt.o.bestRun.desirability > 0 && <p className="muted small">{L(`Best run so far: run ${opt.o.bestRun.order}${opt.o.bestRun.confirm ? ' (confirmation)' : ''} (${opt.o.bestRun.values.map((v) => `${v.name} ${v.value}`).join(', ')}), desirability ${num(opt.o.bestRun.desirability, 3)}.`, `已做试验中最好的是第 ${opt.o.bestRun.order} 次${opt.o.bestRun.confirm ? '（验证试验）' : ''}（${opt.o.bestRun.values.map((v) => `${v.name} ${v.value}`).join('，')}），满意度 ${num(opt.o.bestRun.desirability, 3)}。`)}</p>}
           {sols.length > 0 && (
             <p className="small">
-              {L('Confirm before you rely on it: new runs at these settings should give results within the interval.', '使用之前请先验证：在这些条件下的新试验，结果应落在区间内。')}{' '}
+              {L('Confirm before you rely on it. About 19 of 20 single results should fall within the interval above, and the mean of several closer to the prediction.', '使用之前请先验证：单次结果约有 95% 落在上面的区间内，几次的平均值应更接近预测。')}{' '}
               <button type="button" className="btn small" onClick={confirm}>
                 {L('Add 4 confirmation runs', '追加 4 次验证试验')}
               </button>
@@ -207,6 +218,12 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
                 </li>
               ))}
             </ul>
+          )}
+          {sols.length > 1 && (
+            <details open={!free && pick > 0} className="alias">
+              <summary>{L(`${sols.length - 1} alternatives, nearly as good`, `${sols.length - 1} 个备选，效果相近`)}</summary>
+              {sols.slice(1).map((s, i) => card(s, i + 1))}
+            </details>
           )}
 
           <h3>{L('Try settings', '试算任意条件')}</h3>
@@ -239,6 +256,17 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
               </tbody>
             </table>
           </div>
+          {pf && pair && nums.length > 2 && (
+            <div className="query-bar" style={{ marginTop: 14 }}>
+              {([0, 1] as const).map((k) => (
+                <label key={k} className="inline-field">
+                  {k ? L('Up', '纵轴') : L('Across', '横轴')}
+                  <Select value={String(pair[k])} options={nums.filter((i) => i !== pair[1 - k]).map((i) => ({ value: String(i), label: p.factors[i].name }))} onChange={(v) => setAxes(k ? [pair[0], Number(v)] : [Number(v), pair[1]])} />
+                </label>
+              ))}
+              <span className="muted small">{L('The other factors are held at the settings above.', '其余因素固定在上面的条件。')}</span>
+            </div>
+          )}
           {pf && pair && (
             <div className="figures" style={{ marginTop: 14 }}>
               <Figure title={L(`${plotResp.name}; the cross marks these settings`, `${plotResp.name}；十字为当前条件`)} name={`${p.name} optimum`} wide>

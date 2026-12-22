@@ -1732,3 +1732,7 @@ tr:hover .icon-btn.hover,
 .power-box .poor { color: var(--danger); }
 .wide-field { margin-top: 10px; }
 .wide-field .input { width: 460px; }
+
+/* What was typed must not look like a hint */
+.input, .select { color: var(--text); }
+.input::placeholder { color: var(--faint); opacity: 1; }

@@ -153,7 +153,7 @@ function ModelPanel({ ctx, r, f, save }: { ctx: Ctx; r: Response; f: Fit | null;
             );
           })}
       </div>
-      {sug && !(sug.model === 'mean' && (p.design?.kind === 'array' || (f?.anova.find((a) => a.key === 'model')?.p ?? 1) < 0.05)) && <p className="muted small" style={{ marginTop: 6 }}>{sug.model === 'mean' ? L('★ No order of model is significant yet.', '★ 目前没有任何阶次的模型显著。') : L('★ the highest order whose terms matter', '★ 新增项仍显著的最高阶次')}</p>}
+      {sug && !(sug.model === 'mean' && (p.design?.kind === 'array' || (f?.anova.find((a) => a.key === 'model')?.p ?? 1) < 0.05)) && <p className="muted small" style={{ marginTop: 6 }}>{sug.model === 'mean' ? L('★ No order of model is significant yet.', '★ 目前没有任何阶次的模型显著。') : L('★ the highest complete order whose added terms matter together; a single interaction can matter as well, see the terms below', '★ 新增项整体仍显著的最高阶次；单个交互也可能重要，请看下面的模型项')}</p>}
       <h3>{L('Terms', '模型项')}</h3>
       <div className="terms">
         {pool.map((t) => {
@@ -308,6 +308,7 @@ function Plots({ ctx, r, f }: { ctx: Ctx; r: Response; f: Fit }) {
   const num2 = F.map((x, i) => (x.type === 'numeric' ? i : -1)).filter((i) => i >= 0);
   return (
     <>
+      <Notes list={advice(p, r, f).filter((a) => ['curvature', 'lof', 'outlier'].includes(a.code))} />
       {pair && (
         <>
           <div className="query-bar">

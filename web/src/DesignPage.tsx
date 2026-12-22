@@ -210,7 +210,7 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
           <button key={key(o.design)} type="button" className={`design-card${current === o ? ' on' : ''}`} aria-pressed={current === o} onClick={() => (setPick(key(o.design)), setTune({}))}>
             <span className="top">
               <span>{L(o.title.en, o.title.zh)}</span>
-              <span className="runs">{L(`${o.runs} runs`, `${o.runs} 次`)}</span>
+              <span className="runs">{((n) => L(`${n} runs`, `${n} 次`))(current === o && preview?.n ? preview.n : o.runs)}</span>
             </span>
             {o.recommended && <span className="tag">{L('Recommended', '推荐')}</span>}
             <p>{L(o.why.en, o.why.zh)}</p>
@@ -259,7 +259,7 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
           {preview?.err && <p className="error">{preview.err}</p>}
           {preview?.info && (
             <p className="muted small">
-              {preview.info.coefficients > preview.info.runs - preview.info.dfPure ? L(`Main effects with all two-factor interactions would need ${preview.info.coefficients} coefficients, more than these runs can give. That is normal for screening: some interactions share one estimate, and the few large effects stand out. `, `主效应加全部二因素交互需要 ${preview.info.coefficients} 个系数，超过这些试验能提供的信息。筛选设计本来如此：部分交互共用一个估计值，少数大的效应会显现出来。`) : L(`The usual model has ${preview.info.coefficients} coefficients, which leaves ${preview.info.dfLof} degrees of freedom to check the model and ${preview.info.dfPure} to measure error.`, `常用模型有 ${preview.info.coefficients} 个系数，剩余 ${preview.info.dfLof} 个自由度检验模型是否合适，${preview.info.dfPure} 个自由度估计误差。`)}{' '}
+              {preview.info.coefficients > preview.info.runs - preview.info.dfPure ? L(`Main effects with all two-factor interactions would need ${preview.info.coefficients} coefficients, more than these runs can give. That is normal for screening: some interactions share one estimate, and the few large effects stand out. `, `主效应加全部二因素交互需要 ${preview.info.coefficients} 个系数，超过这些试验能提供的信息。筛选设计本来如此：部分交互共用一个估计值，少数大的效应会显现出来。`) : L(`The usual model has ${preview.info.coefficients} coefficients, which leaves ${preview.info.dfLof} degree${preview.info.dfLof === 1 ? '' : 's'} of freedom to check the model and ${preview.info.dfPure} to measure error.`, `常用模型有 ${preview.info.coefficients} 个系数，剩余 ${preview.info.dfLof} 个自由度检验模型是否合适，${preview.info.dfPure} 个自由度估计误差。`)}{' '}
               {preview.info.dfLof + preview.info.dfPure === 0 && L('Add repeats or centre points if you want p values.', '如果需要 p 值，请增加重复或中心点。')}
             </p>
           )}
@@ -302,8 +302,10 @@ function PowerBox({ ctx, design, factors, plan }: { ctx: Ctx; design: Design; fa
       return null;
     }
   }, [ratio, main, factors, design, usual]);
-  const save = (s: number | null, n: number | null) => {
-    if (s && n && s > 0 && n > 0) apply({ set: { power: { signal: s, noise: n } } }, L('Power', '功效'));
+  const which = p.responses.some((r) => r.id === p.power?.response) ? p.power!.response! : (p.responses[0]?.id ?? '');
+  const unit = p.responses.find((r) => r.id === which)?.unit ?? '';
+  const save = (s: number | null, n: number | null, response = which) => {
+    if (s && n && s > 0 && n > 0) apply({ set: { power: { signal: s, noise: n, response } } }, L('Power', '功效'));
     else if (p.power) apply({ set: { power: null } }, L('Power', '功效'));
   };
   const name = { main: L('main effects', '主效应'), interaction: L('interactions', '交互作用'), square: L('squared terms', '平方项') };
@@ -312,13 +314,19 @@ function PowerBox({ ctx, design, factors, plan }: { ctx: Ctx; design: Design; fa
     <div className="power-box">
       <b>{L('Will these runs show what matters? (power)', '这些试验够不够发现重要的效应？（功效）')}</b>
       <div className="power-in">
+        {p.responses.length > 1 && (
+          <label className="inline-field">
+            {L('Response', '响应')}
+            <Select value={which} options={p.responses.map((r) => ({ value: r.id, label: r.name }))} onChange={(v) => save(signal, noise, v)} />
+          </label>
+        )}
         <label className="inline-field" title={L('The smallest change of the response, from the low to the high setting, that you would not want to miss.', '因素从低到高时，响应至少变化多少你才在意。')}>
           {L('Smallest change worth finding', '值得发现的最小变化')}
-          <NumberInput value={signal} nullable min={0} onChange={(v) => (setSignal(v), save(v, noise))} />
+          <NumberInput value={signal} nullable min={0} onChange={(v) => (setSignal(v), save(v, noise))} /> {unit}
         </label>
         <label className="inline-field" title={L('Standard deviation of results when the same run is repeated: from earlier work or a few trial runs.', '同一条件重复试验时结果的标准差：来自以往数据或几次预试验。')}>
           {L('Usual scatter between repeats (std. dev.)', '重复试验的波动（标准差）')}
-          <NumberInput value={noise} nullable min={0} onChange={(v) => (setNoise(v), save(signal, v))} />
+          <NumberInput value={noise} nullable min={0} onChange={(v) => (setNoise(v), save(signal, v))} /> {unit}
         </label>
       </div>
       {!pw && <p className="muted small">{L('No degrees of freedom are left to measure error, so nothing can be tested: add repeats or centre points.', '没有剩余自由度估计误差，无法检验：请增加重复或中心点。')}</p>}
