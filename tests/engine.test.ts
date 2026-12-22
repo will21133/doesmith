@@ -157,6 +157,13 @@ test('run sheets: real units, random order that repeats with the seed, blocks, e
   const l = P.makeRuns([{ ...num('T'), levels: [60, 70, 80] }, { ...num('t'), levels: [10, 20, 30] }, cat('M', ['a', 'b', 'c'])], d({ kind: 'array' }));
   assert.equal(l.runs.length, 9);
   assert.equal(l.factors[0].low, 60);
+  // Each level of a numeric factor has its own effect in an orthogonal array, as in textbooks: 2 df for 3 levels
+  assert.equal(l.factors[0].type, 'categorical');
+  assert.deepEqual(P.asNumbers(l.factors[0]).type, 'numeric');
+  const q = { ...emptyProject('O'), factors: l.factors, runs: l.runs, design: d({ kind: 'array' }), responses: [responseSchema.parse({ id: 'y', name: 'y', values: Object.fromEntries(l.runs.map((r) => [r.id, Number(r.x.T) + Math.sin(r.std)])) })] };
+  const f = R.fitResponse(q, q.responses[0]);
+  assert.deepEqual(f.anova.filter((a) => 'ABC'.includes(a.key)).map((a) => a.df), [2, 2, 2]);
+  assert.equal(f.dfResidual, 2);
 });
 
 test('model choice: suggested order, hierarchy, elimination, Box–Cox', () => {

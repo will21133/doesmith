@@ -26,14 +26,21 @@ export function checkFactors(factors: Factor[]) {
 /** Listed settings of numeric factors define their coding range. */
 export const normalise = (f: Factor): Factor => (f.type === 'numeric' && f.levels.length > 1 ? { ...f, low: Math.min(...f.levels.map(Number)), high: Math.max(...f.levels.map(Number)) } : f);
 
+/** An orthogonal array compares settings as categories (each level its own effect), as textbooks do. */
+export const asCategories = (f: Factor): Factor => (f.type === 'numeric' && f.levels.length > 2 ? { ...f, type: 'categorical' } : f);
+/** The number behind such a category, for a new design; real categories hold text. */
+export const asNumbers = (f: Factor): Factor => (f.type === 'categorical' && f.levels.length > 1 && f.levels.every((l) => typeof l === 'number') ? normalise({ ...f, type: 'numeric' }) : f);
+
 const tidy = (v: number) => Number(v.toPrecision(10));
 
-export function makeRuns(factors: Factor[], d: Design): { factors: Factor[]; runs: Run[] } {
+export function makeRuns(given: Factor[], d: Design): { factors: Factor[]; runs: Run[] } {
+  const factors = given.map(asNumbers);
   checkFactors(factors);
   const usesLevels = d.kind === 'full' || d.kind === 'array';
   const fs = factors.map((f) => (usesLevels ? normalise(f) : f.type === 'numeric' ? { ...f, levels: [] } : f));
   const pts = generate(fs, d as DesignSpec);
-  return { factors: fs, runs: toRuns(fs, pts, d.seed) };
+  const runs = toRuns(fs, pts, d.seed);
+  return { factors: d.kind === 'array' ? fs.map(asCategories) : fs, runs };
 }
 
 export function toRuns(fs: Factor[], pts: Point[], seed: number): Run[] {
@@ -56,7 +63,8 @@ export interface Option {
 }
 
 /** Designs that fit these factors, the most sensible first. */
-export function options(factors: Factor[], goal: 'screen' | 'optimise' | 'compare', seed = 1): Option[] {
+export function options(given: Factor[], goal: 'screen' | 'optimise' | 'compare', seed = 1): Option[] {
+  const factors = given.map(asNumbers);
   const k = factors.length;
   const num = factors.every((f) => f.type === 'numeric');
   const two = factors.every((f) => f.type === 'numeric' || f.levels.length === 2);

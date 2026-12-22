@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, isAbsolute } from 'node:path';
 import { APP_VERSION, UserError, designSchema, emptyProject, findResponse, goalSchema, newId, responseSchema, type Design, type Factor, type Goal, type Project, type Response } from '../core/model.ts';
-import { designInfo, fromTable, makeRuns, options } from '../core/plan.ts';
+import { asNumbers, designInfo, fromTable, makeRuns, options } from '../core/plan.ts';
 import { ARRAYS } from '../core/design.ts';
 import { backwardSelect, boxCox, defaultModel, fitResponse, lenth, modelSummary, predict, termsOf, type Fit } from '../core/regress.ts';
 import { modelTerms } from '../core/design.ts';
@@ -77,7 +77,7 @@ Good practice: extreme settings must be safe and feasible, also in combination; 
     return { ...base, type: 'numeric', low: f.low, high: f.high, levels: [] };
   };
   const unitName = (x: { name: string; unit: string }) => (x.unit ? `${x.name} (${x.unit})` : x.name);
-  const factorsOut = (p: Project) => p.factors.map((f, i) => ({ letter: LETTERS[i], name: f.name, unit: f.unit || undefined, ...(f.type === 'numeric' ? { low: f.low, high: f.high, ...(f.levels.length ? { settings: f.levels } : {}) } : { categories: f.levels }) }));
+  const factorsOut = (p: Project) => p.factors.map((f, i) => ({ letter: LETTERS[i], name: f.name, unit: f.unit || undefined, ...(f.type === 'numeric' || asNumbers(f).type === 'numeric' ? { low: f.low, high: f.high, ...(f.levels.length ? { settings: f.levels } : {}) } : { categories: f.levels }) }));
   const sheet = (p: Project) =>
     [...p.runs].sort((a, b) => a.order - b.order).map((r) => ({
       run: r.order,

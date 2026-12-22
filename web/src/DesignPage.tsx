@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { Plus, Trash2, FileUp, ArrowRight } from 'lucide-react';
 import { newFactor, type Design, type Factor } from '../../core/model.ts';
 import { LETTERS } from '../../core/terms.ts';
-import { checkFactors, designInfo, makeRuns, normalise, options } from '../../core/plan.ts';
+import { asNumbers, checkFactors, designInfo, makeRuns, normalise, options } from '../../core/plan.ts';
 import { defaultModel } from '../../core/regress.ts';
 import { designName } from '../../core/report.ts';
 import { errText, getLang, L } from './i18n.ts';
@@ -16,22 +16,24 @@ const shape = (f: Factor) => [f.id, f.type, f.low, f.high, f.levels];
 export function DesignPage({ ctx }: { ctx: Ctx }) {
   const { p, apply, dialog, go } = ctx;
   const zh = getLang() === 'zh';
-  const [draft, setDraft] = useState<Factor[]>(p.factors);
+  const [draft, setDraft] = useState<Factor[]>(() => p.factors.map(asNumbers));
   const [seen, setSeen] = useState(p.factors);
   // Undo, or an assistant, may change the factors behind the draft
   if (seen !== p.factors) {
     setSeen(p.factors);
-    setDraft(p.factors);
+    setDraft(p.factors.map(asNumbers));
   }
   const [aim, setAim] = useState<Aim>(p.design ? (['bbd', 'ccd', 'optimal'].includes(p.design.kind) ? 'optimise' : p.design.kind === 'array' ? 'compare' : 'screen') : 'optimise');
   const [pick, setPick] = useState<string | null>(null);
   const [tune, setTune] = useState<Partial<Design>>({});
-  const sameShape = JSON.stringify(draft.map(shape)) === JSON.stringify(p.factors.map(shape));
+  const now = p.factors.map(asNumbers);
+  const sameShape = JSON.stringify(draft.map(shape)) === JSON.stringify(now.map(shape));
 
   const commit = (next: Factor[]) => {
     setDraft(next);
     // Names and units can change at any time; other changes need a new design
-    if (JSON.stringify(next.map(shape)) === JSON.stringify(p.factors.map(shape)) || !p.runs.length) apply({ plan: { factors: next, design: p.runs.length ? p.design : null, runs: p.runs } }, L('Factors', '因素'));
+    if (!p.runs.length) apply({ plan: { factors: next, design: null, runs: [] } }, L('Factors', '因素'));
+    else if (JSON.stringify(next.map(shape)) === JSON.stringify(now.map(shape))) apply({ plan: { factors: p.factors.map((f, i) => ({ ...f, name: next[i].name, unit: next[i].unit })), design: p.design, runs: p.runs } }, L('Factors', '因素'));
   };
   const upd = (i: number, patch: Partial<Factor>) => commit(draft.map((f, j) => (j === i ? { ...f, ...patch } : f)));
 

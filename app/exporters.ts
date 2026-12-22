@@ -192,6 +192,12 @@ export interface ExportInput {
   figures?: { title: string; data: Buffer; w: number; h: number }[];
 }
 
+/** Local date, not UTC */
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 const cell = (s: string): CellValue => {
   const t = s.replace('−', '-');
   return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : s;
@@ -201,7 +207,7 @@ const hasResults = (r: Response) => Object.values(r.values).filter((v) => v !== 
 
 export function makeExport(p: Project, kind: ExportKind, o: ExportInput): { fileName: string; data: Buffer | string } {
   const { lang } = o;
-  const stamp = L(lang, `DOEsmith ${APP_VERSION}, ${new Date().toISOString().slice(0, 10)}`, `DOEsmith ${APP_VERSION}，${new Date().toISOString().slice(0, 10)}`);
+  const stamp = L(lang, `DOEsmith ${APP_VERSION}, ${today()}`, `DOEsmith ${APP_VERSION}，${today()}`);
   if (kind !== 'project' && !p.runs.length) throw new UserError('Create a design first.', '请先生成设计。');
   const runs = runTable(p, lang);
   const done = p.responses.filter(hasResults);
