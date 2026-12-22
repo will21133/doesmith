@@ -1,5 +1,5 @@
 // Step 1: what is varied, the aim, and the design that fits.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, FileUp, ArrowRight } from 'lucide-react';
 import { newFactor, type Design, type Factor } from '../../core/model.ts';
 import { LETTERS } from '../../core/terms.ts';
@@ -13,19 +13,28 @@ import type { Ctx } from './Workspace.tsx';
 type Aim = 'optimise' | 'screen' | 'compare';
 const shape = (f: Factor) => [f.id, f.type, f.low, f.high, f.levels];
 
+/** What was being planned in each project, so that a look at another step loses nothing. */
+const kept = new Map<string, { factors: Factor[]; draft: Factor[]; aim: Aim; pick: string | null; tune: Partial<Design> }>();
+const key = (d: Design) => `${d.kind}|${d.kind === 'optimal' ? '' : (d.runs ?? '')}|${d.alpha ?? ''}|${d.array ?? ''}`;
+/** The choices behind a design in use */
+const tuned = (d: Design | null): Partial<Design> => (d ? Object.fromEntries(Object.entries({ centerPoints: d.centerPoints, replicates: d.replicates, blocks: d.blocks, ...(d.kind === 'optimal' ? { runs: d.runs, model: d.model } : {}) }).filter(([, v]) => v !== undefined)) : {});
+
 export function DesignPage({ ctx }: { ctx: Ctx }) {
   const { p, apply, dialog, go } = ctx;
+  const old = kept.get(ctx.s.id);
+  const mem = old && old.factors === p.factors ? old : null;
   const zh = getLang() === 'zh';
-  const [draft, setDraft] = useState<Factor[]>(() => p.factors.map(asNumbers));
+  const [draft, setDraft] = useState<Factor[]>(() => mem?.draft ?? p.factors.map(asNumbers));
   const [seen, setSeen] = useState(p.factors);
   // Undo, or an assistant, may change the factors behind the draft
   if (seen !== p.factors) {
     setSeen(p.factors);
     setDraft(p.factors.map(asNumbers));
   }
-  const [aim, setAim] = useState<Aim>(p.design ? (['bbd', 'ccd', 'optimal'].includes(p.design.kind) ? 'optimise' : p.design.kind === 'array' ? 'compare' : 'screen') : 'optimise');
-  const [pick, setPick] = useState<string | null>(null);
-  const [tune, setTune] = useState<Partial<Design>>({});
+  const [aim, setAim] = useState<Aim>(mem ? mem.aim : p.design && p.design.kind !== 'custom' ? (['bbd', 'ccd', 'optimal'].includes(p.design.kind) ? 'optimise' : p.design.kind === 'array' ? 'compare' : 'screen') : 'optimise');
+  const [pick, setPick] = useState<string | null>(mem ? mem.pick : p.design ? key(p.design) : null);
+  const [tune, setTune] = useState<Partial<Design>>(mem ? mem.tune : tuned(p.design));
+  useEffect(() => void kept.set(ctx.s.id, { factors: p.factors, draft, aim, pick, tune }));
   const now = p.factors.map(asNumbers);
   const sameShape = JSON.stringify(draft.map(shape)) === JSON.stringify(now.map(shape));
 
@@ -46,7 +55,6 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
     }
   }, [draft]);
   const list = useMemo(() => (problem ? [] : options(draft, aim)), [draft, aim, problem]);
-  const key = (d: Design) => `${d.kind}|${d.kind === 'optimal' ? '' : (d.runs ?? '')}|${d.alpha ?? ''}|${d.array ?? ''}`;
   const current = list.find((o) => key(o.design) === pick) ?? list.find((o) => o.recommended) ?? list[0];
   const design: Design | null = current ? { ...current.design, ...tune } : null;
   const preview = useMemo(() => {
@@ -159,6 +167,14 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
         <span className="muted small">{L('Low and high should be as far apart as is safe and sensible: small differences drown in noise.', '低和高在安全合理的前提下应尽量拉开：差别太小会被误差淹没。')}</span>
       </div>
       {problem && <p className="error">{problem}</p>}
+      {p.design && p.runs.length > 0 && !sameShape && (
+        <p className="notice">
+          {L(`These changes are only a plan so far: the current run sheet (${designName(p, 'en')}) keeps its settings until you create a new one.`, `这些改动目前只是计划：当前的试验表（${designName(p, 'zh')}）保持原来的设置，直到你重新生成。`)}{' '}
+          <button type="button" className="link" onClick={() => setDraft(p.factors.map(asNumbers))}>
+            {L('Discard the changes', '放弃改动')}
+          </button>
+        </p>
+      )}
 
       <h3>{L('What do you want to know?', '你想知道什么？')}</h3>
       <div className="aim">
@@ -175,7 +191,15 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
       {aim === 'optimise' && draft.length > 5 && <p className="muted small">{L('With more than five factors, first find out which ones matter; optimising all of them takes many runs.', '因素超过五个时，建议先筛选出重要的因素；全部优化需要很多次试验。')}</p>}
 
       <h3>{L('Designs that fit', '适合的设计')}</h3>
-      {!list.length && !problem && <p className="muted">{L('No standard design fits these factors. For orthogonal arrays all factors need the same number of settings (2, 3, 4 or 5).', '没有适合这些因素的标准设计。正交试验要求所有因素水平数相同（2、3、4 或 5）。')}</p>}
+      {!list.length && !problem && aim === 'optimise' && (
+        <p className="muted">
+          {L('Too many factors to optimise at once. First find the few that matter, then optimise those.', '因素太多，无法一次优化。请先找出少数重要的因素，再优化它们。')}{' '}
+          <button type="button" className="btn small" onClick={() => (setAim('screen'), setPick(null), setTune({}))}>
+            {L('Find out which factors matter', '先筛选重要因素')}
+          </button>
+        </p>
+      )}
+      {!list.length && !problem && aim !== 'optimise' && <p className="muted">{L('No standard design fits these factors. For orthogonal arrays all factors need the same number of settings (2, 3, 4 or 5).', '没有适合这些因素的标准设计。正交试验要求所有因素水平数相同（2、3、4 或 5）。')}</p>}
       <div className="design-cards">
         {list.map((o) => (
           <button key={key(o.design)} type="button" className={`design-card${current === o ? ' on' : ''}`} aria-pressed={current === o} onClick={() => (setPick(key(o.design)), setTune({}))}>
@@ -212,7 +236,7 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
             )}
             {['full', 'fractional', 'pb', 'ccd', 'bbd'].includes(design.kind) && draft.some((f) => f.type === 'numeric') && (
               <label className="inline-field" title={L('Repeats at the middle of all factors (with categories: for each combination of them). They measure the random error and show whether the response is curved.', '所有因素取中间值的重复试验（有分类因素时，每种组合各做这么多次），用来估计随机误差，并检查响应是否弯曲。')}>
-                {L('Centre points', '中心点')}
+                {draft.some((f) => f.type === 'categorical') ? L('Centre points for each category', '每个类别的中心点') : L('Centre points', '中心点')}
                 <NumberInput value={design.centerPoints ?? 0} min={0} max={20} step={1} onChange={(v) => v !== null && setTune({ ...tune, centerPoints: Math.round(v) })} />
               </label>
             )}
@@ -230,7 +254,7 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
           {preview?.err && <p className="error">{preview.err}</p>}
           {preview?.info && (
             <p className="muted small">
-              {L(`The usual model has ${preview.info.coefficients} coefficients, which leaves ${preview.info.dfLof} degrees of freedom to check the model and ${preview.info.dfPure} to measure error.`, `常用模型有 ${preview.info.coefficients} 个系数，剩余 ${preview.info.dfLof} 个自由度检验模型是否合适，${preview.info.dfPure} 个自由度估计误差。`)}{' '}
+              {preview.info.coefficients > preview.info.runs - preview.info.dfPure ? L(`Main effects with all two-factor interactions would need ${preview.info.coefficients} coefficients, more than these runs can give. That is normal for screening: some interactions share one estimate, and the few large effects stand out. `, `主效应加全部二因素交互需要 ${preview.info.coefficients} 个系数，超过这些试验能提供的信息。筛选设计本来如此：部分交互共用一个估计值，少数大的效应会显现出来。`) : L(`The usual model has ${preview.info.coefficients} coefficients, which leaves ${preview.info.dfLof} degrees of freedom to check the model and ${preview.info.dfPure} to measure error.`, `常用模型有 ${preview.info.coefficients} 个系数，剩余 ${preview.info.dfLof} 个自由度检验模型是否合适，${preview.info.dfPure} 个自由度估计误差。`)}{' '}
               {preview.info.dfLof + preview.info.dfPure === 0 && L('Add repeats or centre points if you want p values.', '如果需要 p 值，请增加重复或中心点。')}
             </p>
           )}
@@ -245,7 +269,6 @@ export function DesignPage({ ctx }: { ctx: Ctx }) {
           )}
         </>
       )}
-      {p.design && p.runs.length > 0 && !sameShape && <p className="muted small">{L(`The current run sheet (${designName(p, 'en')}) still uses the old settings.`, `当前的试验表（${designName(p, 'zh')}）仍使用原来的设置。`)}</p>}
     </div>
   );
 }

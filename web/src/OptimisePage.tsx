@@ -75,7 +75,7 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
   const plotResp = ready.find((r) => r.goal.kind !== 'none' && fits.has(r.id)) ?? ready[0];
   const pf = fits.get(plotResp.id);
   const pair = pf ? G.topPair(pf, p.factors) : null;
-  const warn = ready.filter((r) => r.goal.kind !== 'none').flatMap((r) => (fits.has(r.id) ? advice(p, r, fits.get(r.id)!).filter((a) => a.level === 'warn' && ['lof', 'model', 'pred', 'precision', 'saturated'].includes(a.code)).map((a) => ({ ...a, en: `${r.name}: ${a.en}`, zh: `${r.name}：${a.zh}` })) : []));
+  const warn = ready.filter((r) => r.goal.kind !== 'none').flatMap((r) => (fits.has(r.id) ? advice(p, r, fits.get(r.id)!).filter((a) => a.level === 'warn' && ['outlier', 'curvature', 'lof', 'model', 'pred', 'precision', 'saturated'].includes(a.code)).map((a) => ({ ...a, en: `${r.name}: ${a.en}`, zh: `${r.name}：${a.zh}` })) : []));
   return (
     <div className="page">
       <div className="optim">
@@ -156,6 +156,9 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
           {opt.err && <p className="muted">{opt.err}</p>}
           {sols[0]?.desirability === 0 && <p className="error">{L('No settings meet all goals at once. This is the closest compromise; relax a limit or drop a goal.', '没有条件能同时满足所有目标。下面是最接近的折中；请放宽范围或去掉某个目标。')}</p>}
           <Notes list={warn} />
+          {opt.o && opt.o.beyond.length > 0 && <p className="error">{L(`The limits for ${opt.o.beyond.join(', ')} go beyond the experiment. There the model is a guess: do not rely on it without new runs.`, `${opt.o.beyond.join('、')} 的允许范围超出了试验范围，那里的预测只是推测，不做新试验就不能依赖。`)}</p>}
+          {opt.o && opt.o.free.length > 0 && <p className="muted small">{L(`The models do not depend on ${opt.o.free.join(', ')}: choose the cheapest setting.`, `模型与 ${opt.o.free.join('、')} 无关：选最省事的取值即可。`)}</p>}
+          {sol && sol.desirability > 0 && sol.responses.some((q) => { const g = p.responses.find((r) => r.id === q.id)!.goal; const i = q.prediction.pi; return g.kind === 'range' && i && ((g.high !== undefined && i[1] > g.high) || (g.low !== undefined && i[0] < g.low)); }) && <p className="error">{L('At these settings single results will often miss a limit, because the prediction sits close to it. Set a stricter limit to stay on the safe side.', '在这些条件下，单次结果常会超出限制，因为预测值紧贴界限。要留余地，请把限制设得更严。')}</p>}
           {sols.map((s, i) => (
             <div key={i} role="button" tabIndex={0} className={`solution${!free && i === Math.min(pick, sols.length - 1) ? ' on' : ''}`} onClick={() => (setPick(i), setFree(null))} onKeyDown={(e) => e.key === 'Enter' && (setPick(i), setFree(null))}>
               <div className="top">
@@ -185,10 +188,7 @@ export function OptimisePage({ ctx }: { ctx: Ctx }) {
               </dl>
             </div>
           ))}
-          {opt.o?.bestRun && <p className="muted small">{L(`Best run so far: run ${opt.o.bestRun.order} (${opt.o.bestRun.values.map((v) => `${v.name} ${v.value}`).join(', ')}), desirability ${num(opt.o.bestRun.desirability, 3)}.`, `已做试验中最好的是第 ${opt.o.bestRun.order} 次（${opt.o.bestRun.values.map((v) => `${v.name} ${v.value}`).join('，')}），满意度 ${num(opt.o.bestRun.desirability, 3)}。`)}</p>}
-          {opt.o && opt.o.beyond.length > 0 && <p className="error">{L(`The limits for ${opt.o.beyond.join(', ')} go beyond the experiment. There the model is a guess: do not rely on it without new runs.`, `${opt.o.beyond.join('、')} 的允许范围超出了试验范围，那里的预测只是推测，不做新试验就不能依赖。`)}</p>}
-          {opt.o && opt.o.free.length > 0 && <p className="muted small">{L(`The models do not depend on ${opt.o.free.join(', ')}: choose the cheapest setting.`, `模型与 ${opt.o.free.join('、')} 无关：选最省事的取值即可。`)}</p>}
-          {sol && sol.responses.some((q) => { const g = p.responses.find((r) => r.id === q.id)!.goal; const i = q.prediction.pi; return g.kind === 'range' && i && ((g.high !== undefined && i[1] > g.high) || (g.low !== undefined && i[0] < g.low)); }) && <p className="error">{L('At these settings single results will often miss a limit, because the prediction sits close to it. Set a stricter limit to stay on the safe side.', '在这些条件下，单次结果常会超出限制，因为预测值紧贴界限。要留余地，请把限制设得更严。')}</p>}
+          {opt.o?.bestRun && opt.o.bestRun.desirability > 0 && <p className="muted small">{L(`Best run so far: run ${opt.o.bestRun.order} (${opt.o.bestRun.values.map((v) => `${v.name} ${v.value}`).join(', ')}), desirability ${num(opt.o.bestRun.desirability, 3)}.`, `已做试验中最好的是第 ${opt.o.bestRun.order} 次（${opt.o.bestRun.values.map((v) => `${v.name} ${v.value}`).join('，')}），满意度 ${num(opt.o.bestRun.desirability, 3)}。`)}</p>}
           {sols.length > 0 && (
             <p className="small">
               {L('Confirm before you rely on it: new runs at these settings should give results within the interval.', '使用之前请先验证：在这些条件下的新试验，结果应落在区间内。')}{' '}

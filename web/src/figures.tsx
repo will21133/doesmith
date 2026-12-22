@@ -54,14 +54,16 @@ export function Contour({ p, f, a, b, at, r, mark }: { p: Project; f: Fit; a: nu
     if (q.excluded || q.type === 'confirm') continue;
     const c = codeRun(F, q);
     // Only runs that lie in the slice shown
-    if (F.some((_, i) => i !== a && i !== b && Math.abs(c[i] - at[i]) > 1e-6)) continue;
+    if (F.some((_, i) => i !== a && i !== b && !(F[i].type === 'categorical' && at[i] < 0) && Math.abs(c[i] - at[i]) > 1e-6)) continue;
     if (Math.abs(c[a]) > 1.0001 || Math.abs(c[b]) > 1.0001) continue;
     const k = `${c[a].toFixed(4)},${c[b].toFixed(4)}`;
     const e = m.get(k);
     if (e) e.n++;
     else m.set(k, { x: Number(q.x[F[a].id]), y: Number(q.x[F[b].id]), n: 1 });
   }
-  return <ContourPlot g={g} x={factorAxis(F[a])} y={factorAxis(F[b])} points={[...m.values()]} mark={mark ? { x: decode(F[a], mark[a]), y: decode(F[b], mark[b]) } : null} />;
+  const held = heldAt(f, F, at, [a, b]);
+  const ax = factorAxis(F[a]);
+  return <ContourPlot g={g} x={held.length && held.join(', ').length < 60 ? { ...ax, label: `${ax.label}   |   ${held.join(', ')}` } : ax} y={factorAxis(F[b])} points={[...m.values()]} mark={mark ? { x: decode(F[a], mark[a]), y: decode(F[b], mark[b]) } : null} />;
 }
 export function Surface3D({ p, f, a, b, at, r }: { p: Project; f: Fit; a: number; b: number; at: number[]; r: Response }) {
   return <SurfacePlot g={surface(f, p.factors, a, b, at, 25)} x={factorAxis(p.factors[a])} y={factorAxis(p.factors[b])} zLabel={axisName(r)} />;
@@ -129,6 +131,13 @@ export function topPair(f: Fit, factors: Factor[]): [number, number] | null {
   return a < b ? [a, b] : [b, a];
 }
 export const centre = (factors: Factor[]) => factors.map(() => 0);
+/** Middle of numeric factors and the average over categories (−1 stands for none in particular). */
+export const average = (factors: Factor[]) => factors.map((f) => (f.type === 'categorical' ? -1 : 0));
+/** The factors not on the axes, with the value they are held at. */
+export const heldAt = (f: Fit, factors: Factor[], at: number[], axes: number[]) =>
+  factors
+    .map((x, i) => (axes.includes(i) || !f.terms.some((t) => t[i]) ? '' : x.type === 'categorical' ? (at[i] < 0 ? '' : `${x.name} ${x.levels[at[i]]}`) : `${x.name} ${Number(decode(x, at[i]).toPrecision(4))}${x.unit ? ` ${x.unit}` : ''}`))
+    .filter(Boolean);
 
 // ---------- For the Word report ----------
 
@@ -152,7 +161,7 @@ export async function reportFigures(p: Project): Promise<{ title: string; data: 
     try {
       const f = fitResponse(p, r);
       if (!f.terms.length) continue;
-      const at = centre(p.factors);
+      const at = average(p.factors);
       if (p.design?.kind === 'array') out.push({ title: L(`${r.name}: mean result at each setting`, `${r.name}：各水平的平均结果`), ...(await raster(<LevelMeans p={p} r={r} />)) });
       const pair = topPair(f, p.factors);
       const curved = f.terms.some((t) => t.reduce((s, e) => s + e, 0) > 1);
@@ -163,6 +172,10 @@ export async function reportFigures(p: Project): Promise<{ title: string; data: 
         out.push({ title: L(`${r.name}: size of the effects; the dashed line marks p = .05`, `${r.name}：效应大小；虚线为 p = 0.05`), ...(await raster(<ParetoEffects f={f} factors={p.factors} />)) });
       }
       if (f.dfResidual > 0) out.push({ title: L(`${r.name}: predicted against actual values`, `${r.name}：预测值与实际值`), ...(await raster(<PredictedActual f={f} />)) });
+      if (f.dfResidual > 2) {
+        out.push({ title: L(`${r.name}: normal plot of the residuals`, `${r.name}：残差正态图`), ...(await raster(<NormalPlot f={f} />)) });
+        out.push({ title: L(`${r.name}: residuals against predicted values`, `${r.name}：残差与预测值`), ...(await raster(<ResidualPlot f={f} by="predicted" />)) });
+      }
     } catch {
       /* a response that cannot be fitted has no figures */
     }

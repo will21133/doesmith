@@ -1,11 +1,13 @@
 // Step 2: the run sheet, filled in like a spreadsheet.
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Plus, Printer, ArrowRight } from 'lucide-react';
-import { newResponse, type Response, type Run } from '../../core/model.ts';
+import { newResponse, type Project, type Response, type Run } from '../../core/model.ts';
 import { designName, setting } from '../../core/report.ts';
-import { addRuns } from '../../core/plan.ts';
+import { confounding } from '../../core/regress.ts';
+import { LETTERS } from '../../core/terms.ts';
+import { addRuns, foldHelps } from '../../core/plan.ts';
 import { errText, getLang, L } from './i18n.ts';
-import { Confirm, Menu, TextInput, toast } from './ui.tsx';
+import { Confirm, Menu, Modal, Select, TextInput, toast } from './ui.tsx';
 import type { Ctx } from './Workspace.tsx';
 
 /** Reads 3.5, 3,5 and −3.5; blank is null; anything else undefined. */
@@ -20,6 +22,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   const { p, apply, dialog, go } = ctx;
   const [sort, setSort] = useState<'order' | 'std'>('order');
   const ref = useRef<HTMLTableElement>(null);
+  const fold = useMemo(() => foldHelps(p), [p]);
   if (!p.runs.length)
     return (
       <div className="empty-view">
@@ -55,19 +58,21 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
     if (cells.length) apply({ cells }, L('Paste results', '粘贴结果'));
     toast(bad ? L(`${cells.length} values pasted, ${bad} were not numbers`, `已粘贴 ${cells.length} 个值，${bad} 个不是数字`) : L(`${cells.length} values pasted`, `已粘贴 ${cells.length} 个值`), bad ? 'error' : 'info');
   };
-  const more = (what: 'center' | 'axial' | 'foldover') => {
+  const more = (what: 'center' | 'axial' | 'foldover', factor?: string) => {
     try {
-      const extra = addRuns(p, what);
+      const extra = addRuns(p, what, { factor });
       apply({ plan: { factors: p.factors, design: p.design, runs: [...p.runs, ...extra] } }, L('Add runs', '追加试验'));
       toast(L(`${extra.length} runs added as a new block`, `已追加 ${extra.length} 次试验，作为新的区组`));
     } catch (e) {
       toast(errText(e), 'error');
     }
   };
+  /** As many decimals as the most exact value of the column: 56 beside 55.8 is shown as 56.0 */
+  const decimals = p.responses.map((r) => Math.min(6, Math.max(0, ...Object.values(r.values).map((v) => (typeof v === 'number' ? (String(v).split('.')[1]?.length ?? 0) : 0)))));
   const missing = p.responses.map((r) => p.runs.filter((q) => !q.excluded && typeof r.values[q.id] !== 'number').length);
 
   return (
-    <div className="page">
+    <div className="page wide">
       <div className="page-head">
         <h2>{designName(p, getLang())}</h2>
         <span className="muted">{L(`${p.runs.length} runs`, `${p.runs.length} 次试验`)}</span>
@@ -85,7 +90,8 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
           items={[
             { label: L('3 centre points: measure error, reveal curvature', '3 个中心点：估计误差、检查弯曲'), run: () => more('center') },
             { label: L('Axial runs: turn a screening design into a response surface', '轴点：把筛选设计扩展成响应面'), run: () => more('axial') },
-            { label: L('Fold-over: separate main effects from interactions', '折叠：把主效应与交互作用分开'), run: () => more('foldover') },
+            ...(fold === 'all' ? [{ label: L('Fold-over: separate main effects from interactions', '折叠：把主效应与交互作用分开'), run: () => more('foldover') }] : []),
+            ...(fold ? [{ label: L('Fold-over on one factor: separate its interactions from the others…', '对一个因素折叠：把它的交互与其他交互分开……'), run: () => dialog(<FoldDialog p={p} onClose={() => dialog(null)} onDone={(f) => (dialog(null), more('foldover', f))} />) }] : []),
           ]}
         />
         <button type="button" className="btn small" onClick={() => apply({ responses: [newResponse(p.responses.length, getLang() === 'zh')] }, L('Add response', '添加响应'))}>
@@ -149,6 +155,7 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
                   <td key={q.id} className="cell">
                     <Cell
                       value={q.values[r.id] ?? null}
+                      digits={decimals[j]}
                       at={`${i},${j}`}
                       label={`${q.name}, ${L('run', '第')} ${r.order}`}
                       onPaste={(e) => paste(e, i, j)}
@@ -179,9 +186,37 @@ export function RunsPage({ ctx }: { ctx: Ctx }) {
   );
 }
 
-function Cell({ value, at, label, onChange, onPaste, onMove }: { value: number | null; at: string; label: string; onChange: (v: number | null) => void; onPaste: (e: React.ClipboardEvent) => void; onMove: (dr: number, dc: number) => void }) {
+/** Which factor to fold over: the one whose interactions are in doubt. */
+function FoldDialog({ p, onClose, onDone }: { p: Project; onClose: () => void; onDone: (factor: string) => void }) {
+  const [id, setId] = useState(p.factors[0].id);
+  const l = LETTERS[p.factors.findIndex((f) => f.id === id)];
+  const chains = [...confounding(p)].filter(([k, w]) => k.length === 2 && k.includes(l) && w.length).map(([k, w]) => `${k} (= ${w.join(' = ')})`);
+  return (
+    <Modal
+      title={L('Fold-over on one factor', '对一个因素折叠')}
+      onClose={onClose}
+      width={480}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            {L('Cancel', '取消')}
+          </button>
+          <button type="button" className="btn primary" onClick={() => onDone(id)}>
+            {L('Add the runs', '追加试验')}
+          </button>
+        </>
+      }
+    >
+      <p>{L('The first runs are repeated with this factor reversed. Its interactions can then be told apart from all others. Choose a factor of the interaction you want to be sure about.', '把最初的试验重做一遍，只把这个因素反过来，它的交互作用就能与其他交互分开。请选择你想弄清楚的那个交互中的因素。')}</p>
+      <Select value={id} options={p.factors.map((f, i) => ({ value: f.id, label: `${LETTERS[i]} ${f.name}` }))} onChange={setId} />
+      {chains.length > 0 && <p className="muted small">{L('Becomes clear: ', '将能分开：')}{chains.join('; ')}</p>}
+    </Modal>
+  );
+}
+
+function Cell({ value, digits, at, label, onChange, onPaste, onMove }: { value: number | null; digits: number; at: string; label: string; onChange: (v: number | null) => void; onPaste: (e: React.ClipboardEvent) => void; onMove: (dr: number, dc: number) => void }) {
   const [v, setV] = useState<string | null>(null);
-  const shown = v ?? (value === null ? '' : String(value));
+  const shown = v ?? (value === null ? '' : /e/.test(String(value)) ? String(value) : value.toFixed(digits));
   const bad = v !== null && readNumber(v) === undefined;
   const commit = () => {
     if (v === null) return;

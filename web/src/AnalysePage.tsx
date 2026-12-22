@@ -13,7 +13,8 @@ import * as G from './figures.tsx';
 import { Notes, TableView, TextBlock } from './parts.tsx';
 
 type Tab = 'range' | 'anova' | 'plots' | 'checks';
-const count = (r: Response) => Object.values(r.values).filter((v) => v !== null).length;
+/** Results that enter the analysis */
+const count = (p: Ctx['p'], r: Response) => p.runs.filter((q) => !q.excluded && q.type !== 'confirm' && typeof r.values[q.id] === 'number').length;
 
 export function AnalysePage({ ctx }: { ctx: Ctx }) {
   const { p, apply, go } = ctx;
@@ -27,7 +28,7 @@ export function AnalysePage({ ctx }: { ctx: Ctx }) {
       return { f: null, err: errText(e) };
     }
   }, [p, r]);
-  if (!p.runs.length || count(r) < 2)
+  if (!p.runs.length || !r || count(p, r) < 2)
     return (
       <div className="analyse">
         <aside className="analyse-side">
@@ -83,7 +84,7 @@ function RespList({ ctx }: { ctx: Ctx }) {
           <li key={r.id}>
             <button type="button" className={r.id === resp ? 'on' : ''} onClick={() => setResp(r.id)}>
               <span>{G.axisName(r)}</span>
-              <span className="muted small">{count(r)}</span>
+              <span className="muted small">{count(p, r)}</span>
             </button>
           </li>
         ))}
@@ -151,7 +152,7 @@ function ModelPanel({ ctx, r, f, save }: { ctx: Ctx; r: Response; f: Fit | null;
             );
           })}
       </div>
-      {sug && <p className="muted small" style={{ marginTop: 6 }}>{sug.model === 'mean' ? L('★ No order of model is significant yet.', '★ 目前没有任何阶次的模型显著。') : L('★ the highest order whose terms matter', '★ 新增项仍显著的最高阶次')}</p>}
+      {sug && !(sug.model === 'mean' && (p.design?.kind === 'array' || (f?.anova.find((a) => a.key === 'model')?.p ?? 1) < 0.05)) && <p className="muted small" style={{ marginTop: 6 }}>{sug.model === 'mean' ? L('★ No order of model is significant yet.', '★ 目前没有任何阶次的模型显著。') : L('★ the highest order whose terms matter', '★ 新增项仍显著的最高阶次')}</p>}
       <h3>{L('Terms', '模型项')}</h3>
       <div className="terms">
         {pool.map((t) => {
@@ -164,7 +165,7 @@ function ModelPanel({ ctx, r, f, save }: { ctx: Ctx; r: Response; f: Fit | null;
           );
         })}
       </div>
-      <p className="muted small" style={{ marginTop: 6 }}>{L('Filled: in the model. Dashed: in the model but not significant (p > 0.1).', '实色：在模型中；虚线框：在模型中但不显著（p > 0.1）。')}</p>
+      <p className="muted small" style={{ marginTop: 6 }}>{L('Filled: in the model. Dashed: in the model, but not significant (p > 0.1) or impossible to estimate from these runs.', '实色：在模型中；虚线框：在模型中，但不显著（p > 0.1）或无法由这些试验估计。')}</p>
       <div className="orders">
         <button type="button" className="btn small" title={L('Removes the least significant term again and again until all have p ≤ 0.1. Main effects stay when their interactions do.', '反复删去最不显著的项，直到所有项 p ≤ 0.1；交互保留时，相应主效应也保留。')} disabled={!f || f.dfResidual < 1} onClick={() => reduce('p')}>
           {L('Reduce by p', '按 p 值精简')}
@@ -213,6 +214,7 @@ function Anova({ ctx, r, f }: { ctx: Ctx; r: Response; f: Fit }) {
     </div>
   );
   const l = f.dfResidual === 0 ? lenth(f, p.factors) : null;
+  const unused = p.runs.length - f.n;
   return (
     <>
       <div className="stats">
@@ -224,8 +226,9 @@ function Anova({ ctx, r, f }: { ctx: Ctx; r: Response; f: Fit }) {
         {stat('C.V.', f.cv === null ? '–' : `${num(f.cv, 1)}%`)}
         {stat(L('Adequate precision', '精密度'), num(f.adeqPrecision, 1), L('Signal compared with noise; above 4 is wanted', '信噪比，希望大于 4'))}
       </div>
+      {unused > 0 && <p className="muted small">{L(`Fitted to ${f.n} runs. Not used: ${unused} (left out, confirmation runs, or no result).`, `用 ${f.n} 次试验拟合；另有 ${unused} 次未使用（已剔除、验证试验或没有结果）。`)}</p>}
       <Notes list={advice(p, r, f)} />
-      <TableView x={anovaTable(p, r, f, lang)} cls={(row, j) => (j === 5 || j === 0 ? (row[5] && row[5] !== '–' && !row[0].startsWith('  ') ? (row[5].startsWith('<') || Number(row[5]) < p.alphaLevel ? 'sig' : 'weak-p') : '') : '')} />
+      <TableView x={anovaTable(p, r, f, lang)} cls={(row, j) => (j === 5 || j === 0 ? (row[5] && row[5] !== '–' && !row[0].startsWith('  ') ? (row[5].startsWith('<') || Number(row[5]) < p.alphaLevel ? 'sig' : Number(row[5]) > 0.1 ? 'weak-p' : '') : '') : '')} />
       {l && (
         <div className="figures" style={{ marginTop: 14 }}>
           <Figure title={L('Effects (dashed line: Lenth margin of error)', '效应（虚线：Lenth 误差界）')} name={`${p.name} ${r.name} effects`} wide>
@@ -287,7 +290,7 @@ function Plots({ ctx, r, f }: { ctx: Ctx; r: Response; f: Fit }) {
   const F = p.factors;
   const first = G.topPair(f, F);
   const [pair, setPair] = useState<[number, number] | null>(first);
-  const [at, setAt] = useState<number[]>(() => G.centre(F));
+  const [at, setAt] = useState<number[]>(() => G.average(F));
   if (!f.terms.length) return <p className="muted">{L('The model has no terms, so there is nothing to plot.', '模型里没有任何项，无图可画。')}</p>;
   const inter: [number, number][] = f.terms.filter((t) => t.filter(Boolean).length === 2 && t.reduce((s, e) => s + e, 0) === 2).map((t) => { const i = t.findIndex((e) => e); return [i, t.findIndex((e, j) => j > i && e > 0)]; });
   const used = F.map((_, i) => i).filter((i) => f.terms.some((t) => t[i]));
@@ -324,7 +327,7 @@ function Plots({ ctx, r, f }: { ctx: Ctx; r: Response; f: Fit }) {
           </div>
         </>
       )}
-      <h3>{L('Effect of each factor, the others held fixed (band: 95% confidence)', '各因素的影响，其余因素固定（阴影：95% 置信带）')}</h3>
+      <h3>{L('Effect of each factor; other numbers at the settings above, other categories averaged (band: 95% confidence)', '各因素的影响；其余数值因素取上面的设定，其余分类因素取平均（阴影：95% 置信带）')}</h3>
       <div className="figures">
         {used.map((i) => (
           <Figure key={i} title={F[i].name} name={name(F[i].name)}>
@@ -361,7 +364,7 @@ export function FactorSlider({ ctx, i, v, onChange, lo = -1, hi = 1 }: { ctx: Ct
     return (
       <div className="slider">
         <span>{f.name}</span>
-        <Select value={String(v)} options={f.levels.map((l, j) => ({ value: String(j), label: String(l) }))} onChange={(x) => onChange(Number(x))} />
+        <Select value={String(v)} options={[...(v < 0 ? [{ value: '-1', label: L('average', '平均') }] : []), ...f.levels.map((l, j) => ({ value: String(j), label: String(l) }))]} onChange={(x) => onChange(Number(x))} />
       </div>
     );
   const real = Number(decode(f, v).toPrecision(5));
@@ -383,6 +386,7 @@ function Checks({ ctx, r, f, save }: { ctx: Ctx; r: Response; f: Fit; save: (pat
       return null;
     }
   }, [p, r]);
+  const odd = f.runs.find((x) => x.rstudent !== null && Math.abs(x.rstudent) > 3.5);
   const name = (s: string) => `${p.name} ${r.name} ${s}`;
   const TR: Record<Transform, string> = { none: '', sqrt: '√y', ln: 'ln y', log10: 'log₁₀ y', inverse: '1/y', square: 'y²' };
   if (f.dfResidual < 1) return <p className="muted">{L('Residuals can only be checked when there are degrees of freedom for error. Reduce the model first.', '有误差自由度时才能检查残差。请先精简模型。')}</p>;
@@ -406,8 +410,8 @@ function Checks({ ctx, r, f, save }: { ctx: Ctx; r: Response; f: Fit; save: (pat
       {r.transform === 'none' && b && (
         <p>
           {L(`Box–Cox: best power ${num(b.lambda, 1)}, 95% interval ${num(b.lo, 1)} to ${num(b.hi, 1)}. `, `Box–Cox：最佳幂次 ${num(b.lambda, 1)}，95% 区间 ${num(b.lo, 1)} 到 ${num(b.hi, 1)}。`)}
-          {b.advice === 'none' ? L('No transformation is needed.', '不需要变换。') : L(`Consider ${TR[b.advice]}.`, `可以考虑 ${TR[b.advice]}。`)}{' '}
-          {b.advice !== 'none' && (
+          {b.advice !== 'none' && odd ? L(`Look at run ${odd.order} first: one wrong value can make a transformation seem necessary.`, `请先核对第 ${odd.order} 次试验：一个错误的值就会让变换显得有必要。`) : b.advice === 'none' ? L('No transformation is needed.', '不需要变换。') : L(`Consider ${TR[b.advice]}.`, `可以考虑 ${TR[b.advice]}。`)}{' '}
+          {b.advice !== 'none' && !odd && (
             <button type="button" className="btn small" onClick={() => save({ transform: b.advice }, L('Transformation', '响应变换'))}>
               {L('Use it', '使用')}
             </button>

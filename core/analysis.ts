@@ -116,6 +116,7 @@ export interface Solution {
 export function goalProblem(r: Pick<Response, 'name' | 'goal'>, lo: number, hi: number): UserError | null {
   const g = r.goal;
   if (g.kind === 'none') return null;
+  if (g.kind === 'range' && g.low === undefined && g.high === undefined) return new UserError(`${r.name}: enter at least one limit.`, `${r.name}：请至少填写一个界限。`);
   if (g.kind === 'range' && (g.low === undefined || g.high === undefined)) return null;
   const L = g.low ?? lo;
   const H = g.high ?? hi;
@@ -198,6 +199,8 @@ export function optimize(p: Project, count = 5): Optimum {
       // Beyond the ideal limit more is still slightly better
       if (g.kind === 'max') s += 1e-3 * Math.max(0, (y - T) / span);
       if (g.kind === 'min') s += 1e-3 * Math.max(0, (T - y) / span);
+      // Among equally good settings prefer those well inside the limits
+      if (g.kind === 'range' && over === 0) s += (5e-3 * Math.min((g.high ?? Infinity) - y, y - (g.low ?? -Infinity), span)) / span;
     }
     return s;
   };
@@ -300,7 +303,8 @@ export function surface(f: Fit, factors: Factor[], a: number, b: number, at: num
 
 /** "Nice" values between min and max. */
 export function ticks(min: number, max: number, n = 6): number[] {
-  if (!(max > min)) return [min];
+  // Differences that are only rounding noise are no range
+  if (!(max - min > 1e-9 * Math.max(Math.abs(min), Math.abs(max)))) return [min];
   const raw = (max - min) / n;
   const e = 10 ** Math.floor(Math.log10(raw));
   const s = [1, 2, 2.5, 5, 10].map((v) => v * e).find((v) => v >= raw * 0.999)!;

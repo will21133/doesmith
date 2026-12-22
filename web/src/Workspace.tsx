@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Undo2, Redo2, Download, Languages, Home as HomeIcon, Sparkles } from 'lucide-react';
 import type { Change, Project } from '../../core/model.ts';
+import { Boundary } from './Boundary.tsx';
 import { fillFromTable } from '../../core/plan.ts';
 import { api, fileBase64 } from './api.ts';
 import { errText, getLang, L, setLang, t, useLang } from './i18n.ts';
@@ -86,7 +87,13 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
         toast(L(`${own.cells.length} results entered from your run sheet`, `已从试验记录表填入 ${own.cells.length} 个结果`));
         return go('runs');
       }
-      dialog(<ImportDialog source={f.name} columns={columns} p={s.project} onClose={() => dialog(null)} onDone={(c) => { dialog(null); apply(c, L('Import runs', '导入试验')); go('analyse'); }} />);
+      dialog(<ImportDialog source={f.name} columns={columns} p={s.project} onClose={() => dialog(null)} onDone={(c) => {
+        dialog(null);
+        // A project without a name of its own takes that of the file
+        const own = /^(New experiment|New project|新试验|新项目)( \(?\d+\)?)?$/.test(s.project.name) ? { name: f.name.replace(/\.[^.]+$/, '').slice(0, 200) || s.project.name } : {};
+        apply({ ...c, set: { ...c.set, ...own } }, L('Import runs', '导入试验'));
+        go('analyse');
+      }} />);
     } catch (e) {
       toast(errText(e), 'error');
     }
@@ -179,11 +186,13 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
           </button>
         ))}
       </nav>
-      <main className="ws-main">
-        {step === 'design' && <DesignPage ctx={ctx} />}
-        {step === 'runs' && <RunsPage ctx={ctx} />}
-        {step === 'analyse' && <AnalysePage key={resp} ctx={ctx} />}
-        {step === 'optimise' && <OptimisePage ctx={ctx} />}
+      <main className="ws-main" key={step}>
+        <Boundary key={step} onUndo={s.canUndo ? () => s.undo() : undefined}>
+          {step === 'design' && <DesignPage ctx={ctx} />}
+          {step === 'runs' && <RunsPage ctx={ctx} />}
+          {step === 'analyse' && <AnalysePage key={resp} ctx={ctx} />}
+          {step === 'optimise' && <OptimisePage ctx={ctx} />}
+        </Boundary>
       </main>
       <input
         ref={fileRef}

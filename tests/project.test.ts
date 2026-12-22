@@ -82,3 +82,23 @@ test('report: warnings, text, equations, R script, files', () => {
   assert.equal(xlsxRows(makeExport(p, 'runsheet-xlsx', { lang: 'en' }).data as Buffer).length, 18);
   assert.throws(() => makeExport(emptyProject('x'), 'docx', { lang: 'en' }), /Create a design first/);
 });
+
+test('report of a screening design: curvature, only estimable terms, honest fold-over, sheet names', () => {
+  const F = 'abcdefg'.split('').map((n) => ({ id: n, name: n, unit: '', type: 'numeric' as const, low: -1, high: 1, levels: [] }));
+  const m = makeRuns(F, { kind: 'fractional', runs: 16, centerPoints: 4, seed: 5 });
+  const p = { ...emptyProject('Screen'), factors: m.factors, design: m.design, runs: m.runs };
+  const y = (x: any, i: number) => Number((50 + 4 * x.a + 3 * x.b - 6 * x.a ** 2 + 0.4 * Math.sin(i * 7)).toFixed(2));
+  p.responses = [{ ...p.responses[0], name: 'Hardness of the coating', values: Object.fromEntries(m.runs.map((r, i) => [r.id, y(r.x, i)])), terms: ['A', 'B'], goal: { kind: 'max', importance: 3, weight: 1 } }];
+  const f = fitResponse(p, p.responses[0]);
+  const a = advice(p, p.responses[0], f);
+  assert.ok(a.some((x) => x.code === 'curvature' && /above/.test(x.en) && /two to four factors/.test(x.en)), JSON.stringify(a));
+  assert.ok(!a.some((x) => x.code === 'model' || x.code === 'outlier'));
+  const t = reportText(p, p.responses[0], 'en');
+  assert.match(t, /significant curvature/);
+  const gone = t.match(/; ([^;]*) were removed/)![1].split(', ');
+  assert.equal(gone.length, 5 + 7, 'five main effects and seven groups of interactions could be estimated');
+  assert.match(rScript(p), /Curvature = c\(/);
+  const x = new ZipReader(makeExport(p, 'xlsx', { lang: 'en' }).data as Buffer).read('xl/workbook.xml')!.toString();
+  assert.match(x, /name="ANOVA Hardness of the coating"/);
+  assert.match(x, /name="Suggested settings"/);
+});

@@ -57,6 +57,8 @@ export interface Fit {
   C: Mat;
   beta: Float64Array;
   blocks: number;
+  /** Centre points of a two-level design against its other runs: one test for curvature, not tied to a factor */
+  curvature: { est: number; p: number | null } | null;
 }
 export interface RunDiag {
   run: string;
@@ -146,9 +148,32 @@ export interface FitInput {
   runs?: Pick<Run, 'id' | 'order' | 'std'>[];
   terms: Term[];
   transform?: Transform;
+  noCurvature?: boolean;
+}
+
+/** Two settings for every numeric factor, plus runs at the middle of all: the middle shows curvature, but not of which factor. */
+function centreRuns(factors: Factor[], x: number[][]): boolean[] | null {
+  const num = factors.map((f, i) => (f.type === 'numeric' ? i : -1)).filter((i) => i >= 0);
+  if (!num.length) return null;
+  const mid = x.map((q) => num.every((i) => Math.abs(q[i]) < 1e-9));
+  if (!mid.some(Boolean) || mid.every(Boolean)) return null;
+  return x.every((q, r) => mid[r] || num.every((i) => Math.abs(Math.abs(q[i]) - 1) < 1e-6)) ? mid : null;
 }
 
 export function fitTerms(o: FitInput): Fit {
+  const mid = centreRuns(o.factors, o.x);
+  const squares = o.terms.filter((t) => t.some((e, i) => e > 1 && o.factors[i].type === 'numeric'));
+  // A², B², … have the same column in such a design: none of them can be estimated
+  if (mid && squares.length && o.factors.filter((f) => f.type === 'numeric').length > 1) {
+    const f = fitTerms({ ...o, terms: o.terms.filter((t) => !squares.includes(t)) });
+    return { ...f, dropped: sortTerms([...f.dropped, ...squares]) };
+  }
+  // Tests of the factors must not suffer from curvature, so it gets a row of its own
+  if (mid && !squares.length && !o.noCurvature) return solve(o, mid) ?? solve(o, null)!;
+  return solve(o, null)!;
+}
+
+function solve(o: FitInput, mid: boolean[] | null): Fit | null {
   const tr = o.transform ?? 'none';
   const raw = o.y;
   if (tr !== 'none') {
@@ -162,21 +187,25 @@ export function fitTerms(o: FitInput): Fit {
   const nb = blocksUsed.length;
   const terms = sortTerms(o.terms);
   const Xm = designMatrix(o.factors, terms, o.x);
-  // Order of columns: intercept, blocks (sum coding), terms
-  const p0 = Xm.c + nb - 1;
+  // Order of columns: intercept, blocks (sum coding), curvature, terms
+  const nc = mid ? 1 : 0;
+  const p0 = Xm.c + nb - 1 + nc;
   const X = mat(n, p0);
   for (let r = 0; r < n; r++) {
     X.a[r * p0] = 1;
     const b = blocksUsed.indexOf(o.block[r]);
     for (let k = 0; k < nb - 1; k++) X.a[r * p0 + 1 + k] = b === k ? 1 : b === nb - 1 ? -1 : 0;
-    for (let c = 1; c < Xm.c; c++) X.a[r * p0 + nb - 1 + c] = Xm.a[r * Xm.c + c];
+    if (mid) X.a[r * p0 + nb] = mid[r] ? 1 : 0;
+    for (let c = 1; c < Xm.c; c++) X.a[r * p0 + nb - 1 + nc + c] = Xm.a[r * Xm.c + c];
   }
-  const colTerm: number[] = [-1, ...new Array(nb - 1).fill(-2)];
+  const colTerm: number[] = [-1, ...new Array(nb - 1).fill(-2), ...(mid ? [-3] : [])];
   terms.forEach((t, i) => {
     for (let k = 0; k < termDf(t, o.factors); k++) colTerm.push(i);
   });
   const ls = leastSquares(X, y);
   const lost = new Set(colTerm.map((_, c) => c).filter((c) => !ls.keep.includes(c)).map((c) => colTerm[c]));
+  // Centre points in a block of their own cannot be told from that block
+  if (mid && lost.has(-3)) return null;
   if (lost.size) {
     // Refit without the terms that cannot be estimated
     const ok = terms.filter((_, i) => !lost.has(i));
@@ -196,16 +225,12 @@ export function fitTerms(o: FitInput): Fit {
       const m = g.reduce((a, c) => a + c, 0) / g.length;
       ssBlock += g.length * (m - mean) ** 2;
     }
-  const ssModel = Math.max(0, sst - ssBlock - ls.rss);
-  const dfModel = p - nb;
   const F = (ss: number, df: number) => {
     const ms = df ? ss / df : null;
     const f = ms !== null && mse !== null && mse > 0 ? ms / mse : null;
     return { ss, df, ms, f, p: f === null ? null : pfUpper(f, df, dfE) };
   };
   const anova: AnovaRow[] = [];
-  if (nb > 1) anova.push({ key: 'block', label: 'Block', ...F(ssBlock, nb - 1), f: null, p: null });
-  if (dfModel) anova.push({ key: 'model', label: 'Model', ...F(ssModel, dfModel) });
   // Partial sum of squares: βᵀ (C_tt)⁻¹ β
   const partial = (cols: number[]) => {
     const k = cols.length;
@@ -225,6 +250,11 @@ export function fitTerms(o: FitInput): Fit {
     }
     return b.reduce((s, v, i) => s + (v * A[i][k]) / A[i][i], 0);
   };
+  const ssCurve = mid ? partial([nb]) : 0;
+  const ssModel = Math.max(0, sst - ssBlock - ssCurve - ls.rss);
+  const dfModel = p - nb - nc;
+  if (nb > 1) anova.push({ key: 'block', label: 'Block', ...F(ssBlock, nb - 1), f: null, p: null });
+  if (dfModel) anova.push({ key: 'model', label: 'Model', ...F(ssModel, dfModel) });
   terms.forEach((t, i) => {
     const cols = colTerm.map((v, c) => (v === i ? c : -1)).filter((c) => c >= 0);
     anova.push({ key: termId(t), label: termName(t), ...F(partial(cols), cols.length) });
@@ -244,6 +274,8 @@ export function fitTerms(o: FitInput): Fit {
     dfPure += g.length - 1;
   }
   let lofP: number | null = null;
+  const curve = mid ? F(ssCurve, 1) : null;
+  if (curve) anova.push({ key: 'curvature', label: 'Curvature', ...curve });
   anova.push({ key: 'residual', label: 'Residual', ss: ls.rss, df: dfE, ms: mse, f: null, p: null });
   if (dfPure > 0 && dfE - dfPure > 0) {
     const ssL = Math.max(0, ls.rss - ssPure);
@@ -274,8 +306,8 @@ export function fitTerms(o: FitInput): Fit {
     }
     const df = ti >= 0 ? termDf(terms[ti], o.factors) : 1;
     coefs.push({
-      term: ti === -1 ? '1' : ti === -2 ? 'block' : termId(terms[ti]),
-      label: ti === -1 ? 'Intercept' : ti === -2 ? `Block ${within + 1}` : termName(terms[ti]) + (df > 1 ? `[${within + 1}]` : ''),
+      term: ti === -1 ? '1' : ti === -2 ? 'block' : ti === -3 ? 'curvature' : termId(terms[ti]),
+      label: ti === -1 ? 'Intercept' : ti === -2 ? `Block ${within + 1}` : ti === -3 ? 'Curvature' : termName(terms[ti]) + (df > 1 ? `[${within + 1}]` : ''),
       est: ls.beta[c],
       se,
       t,
@@ -338,6 +370,7 @@ export function fitTerms(o: FitInput): Fit {
     C,
     beta: Float64Array.from(idx, (c) => ls.beta[c]),
     blocks: nb,
+    curvature: curve ? { est: ls.beta[nb], p: curve.p } : null,
   };
 }
 
@@ -354,6 +387,7 @@ export function prepare(p: Project, r: Response): Prepared {
   if (!p.runs.length) throw new UserError('Create a design or import runs first.', '请先生成设计或导入试验数据。');
   const runs = [...p.runs].sort((a, b) => a.order - b.order).filter((x) => !x.excluded && x.type !== 'confirm' && r.values[x.id] !== null && r.values[x.id] !== undefined);
   if (runs.length < 2) throw new UserError(`Enter the results of ${r.name} first.`, `请先填写 ${r.name} 的结果。`);
+  if (runs.every((q) => r.values[q.id] === r.values[runs[0].id])) throw new UserError(`All results of ${r.name} are the same (${r.values[runs[0].id]}), so there is nothing to explain.`, `${r.name} 的所有结果都相同（${r.values[runs[0].id]}），没有可以分析的差异。`);
   return { factors: p.factors, runs, x: runs.map((q) => codeRun(p.factors, q)), y: runs.map((q) => r.values[q.id]!), block: runs.map((q) => q.block) };
 }
 

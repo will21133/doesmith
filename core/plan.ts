@@ -59,7 +59,7 @@ function complete(factors: Factor[], d: Design): Design {
 
 export type Extra = 'center' | 'axial' | 'foldover' | 'confirm';
 /** Runs to add after the existing ones. All but confirmation runs form a new block, because they are made later. */
-export function addRuns(p: Project, what: Extra, o: { count?: number; settings?: Record<string, number | string>; alpha?: number; seed?: number } = {}): Run[] {
+export function addRuns(p: Project, what: Extra, o: { count?: number; settings?: Record<string, number | string>; alpha?: number; seed?: number; /** Fold-over on this factor only (id) */ factor?: string } = {}): Run[] {
   if (!p.runs.length) throw new UserError('Create a design first.', '请先生成设计。');
   const F = p.factors;
   const last = Math.max(...p.runs.map((r) => r.order));
@@ -94,7 +94,40 @@ export function addRuns(p: Project, what: Extra, o: { count?: number; settings?:
   // Fold-over: every run with all signs reversed separates main effects from two-factor interactions
   if (!['fractional', 'pb'].includes(p.design?.kind ?? '')) throw new UserError('Fold-over runs belong to a fractional factorial or Plackett–Burman design.', '折叠试验只适用于部分析因设计或 Plackett–Burman 设计。');
   const twoLevel = coded.filter((_, i) => base[i].type === 'factorial' && base[i].block === 0);
-  return make(twoLevel.map((c) => c.map((v, i) => (F[i].type === 'categorical' ? F[i].levels.length - 1 - v : -v))), 'factorial', block);
+  const one = o.factor === undefined ? -1 : F.findIndex((f) => f.id === o.factor);
+  const folded = twoLevel.map((c) => flip(F, c, one));
+  const have = new Set(coded.map((c) => c.join()));
+  if (folded.every((c) => have.has(c.join())))
+    throw one < 0
+      ? new UserError('Reversing every factor gives the runs you already have: in this design main effects are already clear of two-factor interactions. To separate interactions from each other, fold over on one factor.', '把所有因素都反过来，得到的正是已经做过的试验：这个设计的主效应本来就不与二因素交互混杂。要把交互作用彼此分开，请只对一个因素做折叠。')
+      : new UserError(`Fold-over on ${F[one].name} gives runs you already have.`, `对 ${F[one].name} 折叠得到的是已经做过的试验。`);
+  return make(folded, 'factorial', block);
+}
+const flip = (F: Factor[], c: number[], one: number) => c.map((v, i) => (one >= 0 && i !== one ? v : F[i].type === 'categorical' ? F[i].levels.length - 1 - v : v === 0 ? 0 : -v));
+
+/** Whether a fold-over on all factors brings new runs; otherwise only one on a single factor helps. */
+export function foldHelps(p: Project): 'all' | 'one' | null {
+  if (!['fractional', 'pb'].includes(p.design?.kind ?? '')) return null;
+  try {
+    addRuns(p, 'foldover');
+    return 'all';
+  } catch {
+    return p.factors.some((f) => { try { return !!addRuns(p, 'foldover', { factor: f.id }); } catch { return false; } }) ? 'one' : null;
+  }
+}
+
+/** What the later factorial runs are: a fold-over on all factors, on one factor (its index), or repeats. */
+export function foldKind(p: Pick<Project, 'factors' | 'runs'>): 'all' | 'repeat' | number | null {
+  const F = p.factors;
+  const set = (l: number[][]) => [...new Set(l.map((c) => c.join()))].sort().join(';');
+  const of = (later: boolean) => p.runs.filter((r) => r.type === 'factorial' && r.block > 0 === later).map((r) => codeRun(F, r));
+  const [a, b] = [of(false), of(true)];
+  if (!b.length) return null;
+  const added = set(b);
+  if (added === set(a)) return 'repeat';
+  if (added === set(a.map((c) => flip(F, c, -1)))) return 'all';
+  const i = F.findIndex((_, k) => added === set(a.map((c) => flip(F, c, k))));
+  return i < 0 ? null : i;
 }
 
 // ---------- A filled-in run sheet ----------

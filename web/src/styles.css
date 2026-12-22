@@ -1720,3 +1720,6 @@ tr:hover .icon-btn.hover,
 .col-pick { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; max-height: 340px; overflow: auto; }
 .col-pick .segmented { width: 260px; }
 @media (max-width: 1100px) { .optim { grid-template-columns: 1fr; } }
+
+.page.wide { max-width: 1700px; }
+.notice { background: #fbf3dc; border-radius: 6px; padding: 8px 12px; max-width: 900px; }

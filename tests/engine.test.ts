@@ -223,3 +223,70 @@ test('contours: a circle is one closed line at the right place', () => {
   assert.equal(l.length, 1);
   for (const [c, r] of l[0]) near(Math.hypot(c - 20, r - 20), 10, 'radius', 0.01);
 });
+
+const made = (factors: Factor[], design: any, f: (x: any, i: number) => number): Project => {
+  const m = P.makeRuns(factors, designSchema.parse({ seed: 3, ...design }));
+  const p: Project = { ...emptyProject('T'), factors: m.factors, design: m.design, runs: m.runs, responses: [responseSchema.parse({ id: 'y', name: 'y' })] };
+  p.responses[0].values = Object.fromEntries(p.runs.map((r, i) => [r.id, f(r.x, i)]));
+  return p;
+};
+const with2 = (p: Project, extra: Project['runs'], f: (x: any, i: number) => number): Project => ({ ...p, runs: [...p.runs, ...extra], responses: [{ ...p.responses[0], values: { ...p.responses[0].values, ...Object.fromEntries(extra.map((r, i) => [r.id, f(r.x, i)])) } }] });
+
+test('centre points of a two-level design: curvature as R fits it, and not blamed on a factor', () => {
+  const F = [num('a'), num('b')];
+  const x = [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0], [0, 0], [0, 0], [0, 0]];
+  const y = [52.1, 58.4, 55.3, 66.2, 64.0, 63.5, 64.4, 63.7];
+  const fit = (t: string[]) => R.fitTerms({ factors: F, x, y, block: x.map(() => 0), terms: t.map((s) => parseTerm(s, F)) });
+  const f = fit(['A', 'B', 'AB']);
+  const row = (k: string) => f.anova.find((a) => a.key === k)!;
+  near(row('curvature').ss, 69.62, 'curvature SS');
+  near(row('curvature').f, 454.04348, 'curvature F', 1e-6);
+  near(row('A').f, 482.34783, 'A F', 1e-6);
+  near(row('AB').p, 0.00984428, 'AB p', 1e-6);
+  near(f.sd, 0.391578, 'sigma', 1e-6);
+  near(f.curvature!.est, 5.9, 'curvature');
+  const q = fit(['A', 'B', 'AB', 'A^2', 'B^2']);
+  assert.deepEqual(q.dropped.map(termId), ['A^2', 'B^2']);
+  near(q.sd, f.sd!, 'same fit without the squares');
+  // One numeric factor: the square is really its own
+  assert.equal(R.fitTerms({ factors: [num('a')], x: [[-1], [1], [0], [0]], y: [1, 2, 4, 4.2], block: [0, 0, 0, 0], terms: [[1], [2]] }).dropped.length, 0);
+});
+
+test('fold-over: refused when it repeats runs, separates interactions on one factor', () => {
+  const F = 'abcdefg'.split('').map((n) => num(n));
+  const y = (x: any, i: number) => 10 + 2 * x.a + x.b + 1.5 * x.a * x.b + 0.1 * Math.sin(i * 3);
+  const p = made(F, { kind: 'fractional', runs: 16, centerPoints: 3 }, y);
+  assert.throws(() => P.addRuns(p, 'foldover'), /runs you already have/);
+  assert.equal(P.foldHelps(p), 'one');
+  assert.ok(R.confounding(p).get('AB')!.length >= 2);
+  const q = with2(p, P.addRuns(p, 'foldover', { factor: 'a' }), y);
+  assert.equal(P.foldKind(q), 0);
+  assert.equal(R.confounding(q).get('AB'), undefined, 'AB stands alone');
+  // Resolution III: the full fold-over frees main effects
+  const s = made(F, { kind: 'fractional', runs: 8 }, y);
+  assert.equal(P.foldHelps(s), 'all');
+  assert.ok(R.confounding(s).get('A'));
+  const t = with2(s, P.addRuns(s, 'foldover'), y);
+  assert.equal(P.foldKind(t), 'all');
+  assert.equal(R.confounding(t).get('A'), undefined);
+});
+
+test('equal results are explained, ties prefer the middle of the limits, averages over categories', () => {
+  const F = [num('a'), num('b', 200, 600)];
+  const same = made(F, { kind: 'full', centerPoints: 4 }, () => 50);
+  assert.throws(() => R.fitResponse(same, same.responses[0]), /all.*same/i);
+  assert.throws(() => A.optimize({ ...same, responses: [{ ...same.responses[0], goal: { ...same.responses[0].goal, kind: 'max' } }] }), /same/);
+  assert.deepEqual(A.ticks(50, 50 + 1e-13), [50]);
+  // The first response depends on a only, the second on b: settings well below the limit are preferred
+  const p = made(F, { kind: 'ccd', alpha: 'face', centerPoints: 4 }, (x, i) => 60 - 4 * (x.a - 0.2) ** 2 + 0.05 * Math.sin(i * 5));
+  const r2 = responseSchema.parse({ id: 'z', name: 'z', terms: ['B'], values: Object.fromEntries(p.runs.map((r, i) => [r.id, 3 - (Number(r.x.b) - 400) / 200 + 0.03 * Math.cos(i * 7)])), goal: { kind: 'range', high: 2.6, importance: 3, weight: 1 } });
+  const both: Project = { ...p, responses: [{ ...p.responses[0], terms: ['A', 'A^2'], goal: { kind: 'max', importance: 3, weight: 1 } }, r2] };
+  const best = A.optimize(both).solutions[0];
+  assert.ok(Number(best.x.b) > 590, `far from the limit: ${best.x.b}`);
+  assert.throws(() => A.optimize({ ...both, responses: [both.responses[0], { ...r2, goal: { kind: 'range', importance: 3, weight: 1 } }] }), /at least one limit/);
+  // −1 for a category: the average of its levels
+  const c = made([cat('k', ['x', 'y', 'z']), num('a')], { kind: 'full', replicates: 2 }, (x, i) => ({ x: 1, y: 5, z: 9 } as any)[x.k] + x.a + 0.1 * Math.sin(i));
+  const f = R.fitTerms({ ...R.prepare(c, c.responses[0]), terms: [parseTerm('A', c.factors), parseTerm('B', c.factors)] });
+  const mean = [0, 1, 2].reduce((s, l) => s + R.predictMean(f, c.factors, [l, 0]) / 3, 0);
+  near(R.predictMean(f, c.factors, [-1, 0]), mean, 'average over categories');
+});

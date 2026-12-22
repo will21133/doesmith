@@ -24,7 +24,7 @@ It is made for students, researchers and engineers in chemistry, materials, food
 **2. Results**: type or paste them like in a spreadsheet, open the run sheet you filled in, or import a finished table (Excel, CSV, SPSS). Go on step by step: add centre points, axial runs (screening becomes a response surface) or a fold-over without losing what you have.
 
 **3. Analysis**
-- Analysis of variance with lack of fit, R², adjusted and predicted R², adequate precision, coefficients with confidence intervals and VIF, equations in coded and real units.
+- Analysis of variance with lack of fit, a curvature test from centre points, R², adjusted and predicted R², adequate precision, coefficients with confidence intervals and VIF, equations in coded and real units.
 - Which model the data support (linear, interactions, quadratic, cubic); choose terms with a click, or let non-significant ones be removed.
 - 3D response surface you can turn, contour, main effect, interaction and Pareto plots; half-normal plot with Lenth's method when there are no repeats; residual checks; Box–Cox.
 - **Range analysis** (K, k, R, order of importance, best combination) for orthogonal arrays.

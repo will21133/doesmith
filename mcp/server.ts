@@ -276,18 +276,20 @@ kind: full (all combinations), fractional (two-level fraction, needs runs), pb (
   server.registerTool(
     'add_runs',
     {
-      description: 'Add runs to an experiment that has begun, keeping its results. confirm: repeats at chosen settings to test a prediction (not used to fit models). center: centre points (error and curvature). axial: turns a two-level design into a central composite design, so that optima can be found (face-centred unless alpha is given; adds centre points too). foldover: doubles a fractional design to separate main effects from interactions. All but confirm form a new block.',
-      inputSchema: { project, kind: z.enum(['confirm', 'center', 'axial', 'foldover']), count: z.number().int().min(1).max(30).optional().describe('confirm: runs, default 4; center and axial: centre points, default 3'), settings: z.record(z.string(), z.union([z.number(), z.string()])).optional().describe('confirm: setting of every factor, by name'), alpha: z.number().min(0.5).max(3).optional() },
+      description: 'Add runs to an experiment that has begun, keeping its results. confirm: repeats at chosen settings to test a prediction (not used to fit models). center: centre points (error and curvature). axial: turns a two-level design into a central composite design, so that optima can be found (face-centred unless alpha is given; adds centre points too). foldover: doubles a fractional design; without factor all signs are reversed, which separates main effects from interactions in resolution III designs; with factor only that one is reversed, which separates its interactions from the others (for resolution IV). All but confirm form a new block.',
+      inputSchema: { project, kind: z.enum(['confirm', 'center', 'axial', 'foldover']), count: z.number().int().min(1).max(30).optional().describe('confirm: runs, default 4; center and axial: centre points, default 3'), settings: z.record(z.string(), z.union([z.number(), z.string()])).optional().describe('confirm: setting of every factor, by name'), alpha: z.number().min(0.5).max(3).optional(), factor: z.string().optional().describe('foldover: name of the single factor to reverse') },
     },
-    wrap((a: { project: string; kind: Extra; count?: number; settings?: Record<string, number | string>; alpha?: number }) => {
+    wrap((a: { project: string; kind: Extra; count?: number; settings?: Record<string, number | string>; alpha?: number; factor?: string }) => {
       const { id, p } = open(a.project);
+      const one = a.factor === undefined ? undefined : p.factors.find((f, i) => f.name.toLowerCase() === a.factor!.trim().toLowerCase() || LETTERS[i] === a.factor!.trim());
+      if (a.factor !== undefined && !one) throw new UserError(`No factor named “${a.factor}”. Factors: ${p.factors.map((f) => f.name).join(', ')}.`);
       let real: Record<string, number | string> | undefined;
       if (a.kind === 'confirm') {
         if (!a.settings) throw new UserError('Give settings for the confirmation runs, by factor name.');
         const x = settings(p, a.settings);
         real = Object.fromEntries(p.factors.map((f, i) => [f.id, f.type === 'categorical' ? f.levels[x[i]] : decode(f, x[i])]));
       }
-      const extra = addRuns(p, a.kind, { count: a.count, settings: real, alpha: a.alpha });
+      const extra = addRuns(p, a.kind, { count: a.count, settings: real, alpha: a.alpha, factor: one?.id });
       const next = store.change(id, { plan: { factors: p.factors, design: p.design, runs: [...p.runs, ...extra] } }).project;
       return { added: extra.length, new_runs: sheet(next).filter((r) => extra.some((e) => e.order === r.run)), note: a.kind === 'confirm' ? 'Enter their results with enter_results; get_project then compares them with the prediction.' : 'Do them in this order. They form a new block, so a general shift since the first runs does not distort the model.' };
     }),

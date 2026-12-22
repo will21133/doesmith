@@ -1,8 +1,8 @@
 // Results as text and tables for a paper, in English or Chinese, and an R script that repeats the analysis.
 import { APP_VERSION, type Project, type Response } from './model.ts';
-import { actualEquation, confounding, defaultModel, fitResponse, lenth, termsOf, type Fit } from './regress.ts';
-import { canonical, confirmations, optimize, rangeAnalysis } from './analysis.ts';
-import { designInfo } from './plan.ts';
+import { actualEquation, confounding, defaultModel, fitResponse, fitTerms, prepare, lenth, termsOf, type Fit } from './regress.ts';
+import { canonical, confirmations, goalLimits, optimize, rangeAnalysis } from './analysis.ts';
+import { designInfo, foldKind } from './plan.ts';
 import { ARRAYS, modelTerms } from './design.ts';
 import { LETTERS, order, termId, termName, type Term } from './terms.ts';
 
@@ -11,6 +11,8 @@ export interface Table {
   title: string;
   rows: string[][];
   note?: string;
+  /** Short name for an Excel sheet */
+  sheet?: string;
 }
 
 export const num = (v: number | null | undefined, d = 3) => (v === null || v === undefined || !Number.isFinite(v) ? '–' : (v < 0 && Number(Math.abs(v).toFixed(d)) !== 0 ? '−' : '') + Math.abs(v).toFixed(d));
@@ -79,7 +81,7 @@ export function runTable(p: Project, lang: Lang): Table {
   };
 }
 
-const ROWS: Record<string, [string, string]> = { block: ['Block', '区组'], model: ['Model', '模型'], residual: ['Residual', '残差'], lof: ['  Lack of fit', '  失拟项'], pure: ['  Pure error', '  纯误差'], total: ['Total', '总和'] };
+const ROWS: Record<string, [string, string]> = { block: ['Block', '区组'], model: ['Model', '模型'], residual: ['Residual', '残差'], lof: ['  Lack of fit', '  失拟项'], pure: ['  Pure error', '  纯误差'], total: ['Total', '总和'], curvature: ['Curvature (centre points)', '弯曲（中心点）'] };
 export function anovaTable(p: Project, r: Response, f: Fit, lang: Lang): Table {
   const zh = lang === 'zh';
   const label = (k: string, l: string) => {
@@ -89,6 +91,7 @@ export function anovaTable(p: Project, r: Response, f: Fit, lang: Lang): Table {
   };
   return {
     title: zh ? `方差分析：${r.name}` : `Analysis of variance: ${r.name}`,
+    sheet: zh ? '方差分析' : 'ANOVA',
     rows: [[zh ? '来源' : 'Source', zh ? '平方和' : 'Sum of squares', zh ? '自由度' : 'df', zh ? '均方' : 'Mean square', 'F', 'p'], ...f.anova.map((a) => [label(a.key, a.label), sig(a.ss, 5), String(a.df), a.ms === null ? '' : sig(a.ms, 5), a.f === null ? '' : num(a.f, 2), a.p === null ? '' : pText(a.p)])],
     note: [zh ? '偏平方和（III 型）。' : 'Partial (type III) sums of squares.', f.transform !== 'none' ? (zh ? `响应经 ${f.transform} 变换。` : `Response transformed: ${f.transform}.`) : '', f.dropped.length ? (zh ? `无法估计、已略去：${f.dropped.map(termName).join('、')}。` : `Not estimable with this design, left out: ${f.dropped.map(termName).join(', ')}.`) : ''].filter(Boolean).join(' '),
   };
@@ -120,7 +123,8 @@ export function coefTable(p: Project, f: Fit, lang: Lang): Table {
   const cats = p.factors.filter((x, i) => x.type === 'categorical' && f.terms.some((t) => t[i]));
   return {
     title: zh ? '编码系数' : 'Coefficients in coded units',
-    rows: [[zh ? '项' : 'Term', zh ? '估计值' : 'Estimate', 'SE', '95% CI', 'p', 'VIF'], ...f.coefs.map((c) => [zh && c.term === '1' ? '截距' : c.label, sig(c.est), sig(c.se, 3), c.lo === null ? '–' : `[${sig(c.lo)}, ${sig(c.hi)}]`, pText(c.p), c.vif === null ? '' : num(c.vif, 2)])],
+    sheet: zh ? '编码系数' : 'Coefficients',
+    rows: [[zh ? '项' : 'Term', zh ? '估计值' : 'Estimate', 'SE', '95% CI', 'p', 'VIF'], ...f.coefs.map((c) => [zh && c.term === '1' ? '截距' : zh && c.term === 'curvature' ? '弯曲' : c.label, sig(c.est), sig(c.se, 3), c.lo === null ? '–' : `[${sig(c.lo)}, ${sig(c.hi)}]`, pText(c.p), c.vif === null ? '' : num(c.vif, 2)])],
     ...(cats.length ? { note: codingNote(p, f, lang) } : {}),
   };
 }
@@ -129,7 +133,7 @@ export function coefTable(p: Project, f: Fit, lang: Lang): Table {
 export function equations(p: Project, r: Response, f: Fit): { coded: string; actual: { when: string; text: string }[] } {
   const lhs = f.transform === 'none' ? r.name : { sqrt: `√(${r.name})`, ln: `ln(${r.name})`, log10: `log10(${r.name})`, inverse: `1/(${r.name})`, square: `(${r.name})²` }[f.transform];
   const join = (l: { c: number; n: string }[], s: number) => l.map((x, i) => `${i ? (x.c < 0 ? ' − ' : ' + ') : x.c < 0 ? '−' : ''}${sig(Math.abs(x.c), s)}${x.n ? ` ${x.n}` : ''}`).join('');
-  const coded = `${lhs} = ${join(f.coefs.filter((c) => c.term !== 'block').map((c) => ({ c: c.est, n: c.term === '1' ? '' : c.label })), 4)}`;
+  const coded = `${lhs} = ${join(f.coefs.filter((c) => c.term !== 'block' && c.term !== 'curvature').map((c) => ({ c: c.est, n: c.term === '1' ? '' : c.label })), 4)}`;
   const name = (t: Term) => t.map((e, i) => (e ? `${/^[\p{L}\p{N}_]+$/u.test(p.factors[i].name) ? p.factors[i].name : `[${p.factors[i].name}]`}${e === 2 ? '²' : e === 3 ? '³' : ''}` : '')).filter(Boolean).join('·');
   return { coded, actual: actualEquation(f, p.factors).map((a) => ({ when: a.when, text: `${lhs} = ${join(a.terms.map((x) => ({ c: x.coef, n: order(x.term) ? name(x.term) : '' })), 6)}` })) };
 }
@@ -145,6 +149,12 @@ export function advice(p: Project, r: Response, f: Fit): Advice[] {
   const out: Advice[] = [];
   const add = (level: Advice['level'], code: string, en: string, zh: string) => out.push({ level, code, en, zh });
   const model = f.anova.find((a) => a.key === 'model');
+  const outl = f.runs.filter((x) => x.rstudent !== null && Math.abs(x.rstudent) > 3.5);
+  // First, because a wrong value can cause most of the other warnings
+  if (outl.length && f.dfResidual >= 4) add('warn', 'outlier', `Run ${outl.map((x) => x.order).join(', ')} is far from what the model predicts (externally studentised residual above 3.5). Check the record first: a wrong value spoils everything below. Leave it out only with a reason.`, `第 ${outl.map((x) => x.order).join('、')} 次试验与模型预测相差很大（外部学生化残差超过 3.5）。请先核对记录：一个错误的值会影响下面所有结果。只有有理由时才剔除。`);
+  // Axial runs suit a few numeric factors; otherwise go on with those that matter
+  const next = p.factors.length <= 4 && p.factors.every((x) => x.type === 'numeric') ? { en: 'Add axial runs (Runs and results → Add runs) to find out which factor is responsible and where the optimum lies.', zh: '请追加轴点（“试验与结果”→“追加试验”），才能知道是哪个因素造成的、最佳点在哪里。' } : { en: 'To find the optimum, make a new experiment with the two to four factors that matter and choose “The best settings”.', zh: '要找最佳条件，请用重要的两到四个因素新建一个试验，并选择“最佳条件（响应面）”。' };
+  if (f.curvature && f.curvature.p !== null && f.curvature.p < 0.05) add('warn', 'curvature', `The response is curved: the centre points average ${sig(Math.abs(f.curvature.est), 3)} ${f.curvature.est > 0 ? 'above' : 'below'} what a two-level model expects (p ${pText(f.curvature.p).startsWith('<') ? pText(f.curvature.p) : `= ${pText(f.curvature.p)}`}). The tests of the factors allow for this, but predictions between the settings do not. ${next.en}`, `响应是弯曲的：中心点的平均值比二水平模型预期的${f.curvature.est > 0 ? '高' : '低'} ${sig(Math.abs(f.curvature.est), 3)}（p ${pText(f.curvature.p).startsWith('<') ? pText(f.curvature.p) : `= ${pText(f.curvature.p)}`}）。各因素的检验已考虑这一点，但中间水平的预测不可靠。${next.zh}`);
   if (f.dfResidual === 0) add('warn', 'saturated', 'The model uses every run, so nothing is left to estimate error: there are no p values. Usual ways out: move the factor or term with the smallest sum of squares into the error (and say so), or repeat some runs.', '模型用完了所有试验，没有剩余自由度估计误差，因此没有 p 值。常用做法：把平方和最小的因素或项并入误差（并在文中说明），或重复部分试验。');
   else if (f.dfResidual < 3) add('warn', 'fewdf', `Only ${f.dfResidual} degree${f.dfResidual > 1 ? 's' : ''} of freedom for error: the tests have little power.`, `误差自由度只有 ${f.dfResidual}，检验的把握度很低。`);
   if (model?.p !== null && model && model.p! >= 0.05) {
@@ -154,13 +164,13 @@ export function advice(p: Project, r: Response, f: Fit): Advice[] {
   if (f.lofP !== null && f.lofP < 0.05) add('warn', 'lof', 'Lack of fit is significant: the model misses part of the pattern. Consider a higher-order model, a transformation, or a typing error in the results.', '失拟项显著：模型没有抓住部分规律。可以考虑更高阶的模型、变换响应，或检查数据是否录错。');
   if (f.r2pred !== null && f.r2adj !== null && f.r2adj - f.r2pred > 0.2) add('warn', 'pred', `Predicted R² (${num(f.r2pred, 2)}) is much lower than adjusted R² (${num(f.r2adj, 2)}): the model may be over-fitted. Remove terms that are not significant, or look for an outlier.`, `预测 R²（${num(f.r2pred, 2)}）远低于调整 R²（${num(f.r2adj, 2)}）：模型可能过拟合。请删去不显著的项，或检查异常值。`);
   if (f.adeqPrecision !== null && f.adeqPrecision < 4) add('warn', 'precision', 'Adequate precision is below 4: the signal is too weak compared with the noise to use the model for predictions.', '精密度低于 4：信号相对噪声太弱，不适合用模型做预测。');
-  const outl = f.runs.filter((x) => x.rstudent !== null && Math.abs(x.rstudent) > 3.5);
-  if (outl.length && f.dfResidual >= 4) add('warn', 'outlier', `Run ${outl.map((x) => x.order).join(', ')} is far from what the model predicts (externally studentised residual above 3.5). Check the record; exclude it only with a reason.`, `第 ${outl.map((x) => x.order).join('、')} 次试验与模型预测相差很大（外部学生化残差超过 3.5）。请核对记录；只有有理由时才剔除。`);
   const drop = f.anova.filter((a) => a.p !== null && a.p > 0.1 && !ROWS[a.key]);
   if (drop.length && f.dfResidual > 0 && f.terms.length > 2) add('info', 'reduce', `Not significant (p > 0.1): ${drop.map((a) => a.label).join(', ')}. The model can be reduced.`, `不显著（p > 0.1）：${drop.map((a) => a.label).join('、')}。可以精简模型。`);
-  if (f.dropped.length) add('info', 'alias', `This design cannot separate ${f.dropped.slice(0, 8).map(termName).join(', ')}${f.dropped.length > 8 ? ', …' : ''} from other terms, so they were left out.`, `这个设计无法把 ${f.dropped.slice(0, 8).map(termName).join('、')}${f.dropped.length > 8 ? ' 等' : ''} 与其他项区分开，已略去。`);
+  const sq = f.dropped.filter((t) => t.some((e) => e > 1));
+  if (f.curvature && sq.length) add('info', 'squares', `${sq.map(termName).join(', ')} cannot be told apart with two settings and centre points: one test of curvature is all these runs allow.`, `只有两个水平加中心点时，${sq.map(termName).join('、')} 无法区分，只能对弯曲做一个总的检验。`);
+  else if (f.dropped.length) add('info', 'alias', `This design cannot separate ${f.dropped.slice(0, 8).map(termName).join(', ')}${f.dropped.length > 8 ? ', …' : ''} from other terms, so they were left out.`, `这个设计无法把 ${f.dropped.slice(0, 8).map(termName).join('、')}${f.dropped.length > 8 ? ' 等' : ''} 与其他项区分开，已略去。`);
   const conf = confounded(p, f);
-  if (conf.length) add('info', 'confounded', `These runs cannot tell apart: ${conf.slice(0, 6).join('; ')}. A significant one may be any of them; subject knowledge, or fold-over runs, must decide.`, `这些试验分不开以下效应：${conf.slice(0, 6).join('；')}。显著的可能是其中任何一个，要靠专业知识或折叠试验来判断。`);
+  if (conf.length) add('info', 'confounded', `These runs cannot tell apart: ${conf.slice(0, 6).join('; ')}. A significant one may be any of them; subject knowledge or more runs must decide (Add runs → fold-over on one of these factors).`, `这些试验分不开以下效应：${conf.slice(0, 6).join('；')}。显著的可能是其中任何一个，要靠专业知识，或追加试验来判断（“追加试验”→对其中一个因素折叠）。`);
   const miss = p.runs.filter((x) => !x.excluded && x.type !== 'confirm' && typeof r.values[x.id] !== 'number').length;
   if (miss) add('info', 'missing', `${miss} run${miss > 1 ? 's have' : ' has'} no result for ${r.name} and ${miss > 1 ? 'are' : 'is'} not used.`, `有 ${miss} 次试验没有 ${r.name} 的结果，未使用。`);
   return out;
@@ -209,7 +219,10 @@ export function methodsText(p: Project, lang: Lang): string {
   }
   const screen = ['full', 'fractional', 'pb'].includes(p.design?.kind ?? '');
   if (screen && base.some((x) => x.type === 'axial')) out.push(zh ? '随后追加了轴点和中心点（作为新的区组），用来估计弯曲。' : 'Axial and centre runs were added afterwards, as a further block, to estimate curvature.');
-  if (p.design?.kind !== 'full' && screen && (p.design?.replicates ?? 1) === 1 && base.some((x) => x.type === 'factorial' && x.block > 0)) out.push(zh ? '随后追加了折叠试验（作为新的区组），使主效应与二因素交互分开。' : 'A fold-over was added afterwards, as a further block, to separate main effects from two-factor interactions.');
+  const fold = p.design?.kind !== 'full' && screen && (p.design?.replicates ?? 1) === 1 ? foldKind({ ...p, runs: base }) : null;
+  if (fold === 'all') out.push(zh ? '随后追加了折叠试验（所有因素反号，作为新的区组），使主效应与二因素交互分开。' : 'A fold-over (all factors reversed) was added afterwards, as a further block, to separate main effects from two-factor interactions.');
+  else if (fold === 'repeat') out.push(zh ? '随后把这些试验重复了一遍，作为新的区组。' : 'The runs were later repeated once, as a further block.');
+  else if (typeof fold === 'number') out.push(zh ? `随后追加了对因素 ${LETTERS[fold]} 的折叠试验（作为新的区组），使含 ${LETTERS[fold]} 的二因素交互与其他交互分开。` : `A fold-over on factor ${LETTERS[fold]} was added afterwards, as a further block, to separate the two-factor interactions of ${LETTERS[fold]} from the others.`);
   const ex = base.filter((x) => x.excluded).sort((a, b) => a.order - b.order);
   if (ex.length) out.push(zh ? `剔除了 ${ex.map((x) => `第 ${x.order} 次试验（${x.note || '【请注明原因】'}）`).join('、')}。` : `${ex.map((x) => `Run ${x.order} was left out (${x.note || '[give the reason]'})`).join('; ')}.`);
   out.push(zh ? `使用 DOEsmith ${APP_VERSION} 以最小二乘法拟合模型。` : `Models were fitted by least squares in DOEsmith ${APP_VERSION}.`);
@@ -226,7 +239,14 @@ export function resultText(p: Project, r: Response, lang: Lang): string {
   if (f.n < used) out.push(zh ? `${r.name} 有 ${used - f.n} 次试验缺少结果，用其余 ${f.n} 次拟合。` : `${r.name} was missing for ${used - f.n} run${used - f.n > 1 ? 's' : ''}; the other ${f.n} were used.`);
   // How the model came to have these terms
   const kind = defaultModel(p);
-  const full = modelTerms(p.factors, kind);
+  // Terms the runs cannot estimate were never in the model, so they were not removed either
+  let full = modelTerms(p.factors, kind);
+  try {
+    const d = prepare(p, r);
+    full = fitTerms({ ...d, terms: full, transform: r.transform }).terms;
+  } catch {
+    /* keep the full list */
+  }
   const has = new Set(f.terms.map(termId));
   const gone = full.filter((t) => !has.has(termId(t)) && !f.dropped.some((d) => termId(d) === termId(t)));
   const kn = { linear: ['main-effects', '主效应'], '2fi': ['two-factor interaction', '二因素交互'], quadratic: ['quadratic', '二次'] }[kind];
@@ -248,6 +268,10 @@ export function resultText(p: Project, r: Response, lang: Lang): string {
   } else {
     const l = lenth(f, p.factors);
     if (l) out.push(zh ? `没有误差自由度，按 Lenth 法判断（误差界 ${sig(l.me, 3)}），突出的效应有：${l.rows.filter((x) => x.significant).map((x) => `${x.label}（${sig(x.effect, 3)}）`).join('、') || '无'}。` : `There were no degrees of freedom for error; by Lenth's method (margin of error ${sig(l.me, 3)}) the effects that stood out were ${l.rows.filter((x) => x.significant).map((x) => `${x.label} (${sig(x.effect, 3)})`).join(', ') || 'none'}.`);
+  }
+  if (f.curvature && f.curvature.p !== null) {
+    const a = f.anova.find((x) => x.key === 'curvature')!;
+    out.push(zh ? `中心点检验显示弯曲${a.p! < 0.05 ? '显著' : '不显著'}（F(1, ${f.dfResidual}) = ${num(a.f, 2)}，${pEq(a.p)}）${a.p! < 0.05 ? '，因此这个模型只适合判断因素的作用，不适合预测中间水平' : ''}。` : `The centre points showed ${a.p! < 0.05 ? 'significant' : 'no significant'} curvature, F(1, ${f.dfResidual}) = ${num(a.f, 2)}, ${pEq(a.p)}${a.p! < 0.05 ? '; the model therefore serves to judge the factors, not to predict settings in between' : ''}.`);
   }
   const conf = confounded(p, f);
   if (conf.length) out.push(zh ? `这个设计中以下效应互相混杂、无法区分：${conf.join('；')}。` : `In this design the following effects are confounded and cannot be told apart: ${conf.join('; ')}.`);
@@ -274,6 +298,25 @@ export function reportText(p: Project, r: Response, lang: Lang): string {
   return [methodsText(p, lang), resultText(p, r, lang), ...(c ? [c] : [])].join(lang === 'zh' ? '' : ' ');
 }
 
+/** The goals and permitted settings behind the suggested settings. */
+export function goalsText(p: Project, lang: Lang): string {
+  const zh = lang === 'zh';
+  const goals = p.responses.filter((r) => r.goal.kind !== 'none').map((r) => {
+    const g = r.goal;
+    const [lo, hi] = goalLimits(p, r);
+    const L = sig(g.low ?? lo, 3);
+    const H = sig(g.high ?? hi, 3);
+    const what = g.kind === 'max' ? (zh ? `越大越好（${L} 以下不可接受，${H} 为理想）` : `maximise (not acceptable below ${L}, ideal from ${H})`) : g.kind === 'min' ? (zh ? `越小越好（${H} 以上不可接受，${L} 为理想）` : `minimise (not acceptable above ${H}, ideal from ${L} down)`) : g.kind === 'target' ? (zh ? `目标 ${sig(g.target ?? (Number(g.low ?? lo) + Number(g.high ?? hi)) / 2, 3)}（${L}–${H}）` : `target ${sig(g.target ?? (Number(g.low ?? lo) + Number(g.high ?? hi)) / 2, 3)} (${L} to ${H})`) : g.low !== undefined && g.high !== undefined ? (zh ? `${L}–${H}` : `between ${L} and ${H}`) : g.low !== undefined ? (zh ? `不低于 ${L}` : `at least ${L}`) : zh ? `不高于 ${H}` : `at most ${H}`;
+    return `${r.name}: ${what}${zh ? `，重要性 ${g.importance}` : `, importance ${g.importance}`}`;
+  });
+  const lim = p.factors.flatMap((f) => {
+    const l = p.limits[f.id];
+    if (!l) return [];
+    return [l.fixed !== undefined ? `${f.name} = ${l.fixed}` : `${f.name} ${setting(l.low ?? f.low)}–${setting(l.high ?? f.high)}`];
+  });
+  return `${goals.join(zh ? '；' : '; ')}${lim.length ? (zh ? `。限定条件：${lim.join('，')}` : `. Settings limited to ${lim.join(', ')}`) : ''}${zh ? '。' : '.'}`;
+}
+
 export function optimumTable(p: Project, lang: Lang): Table | null {
   const zh = lang === 'zh';
   if (!p.responses.some((r) => r.goal.kind !== 'none')) return null;
@@ -286,8 +329,9 @@ export function optimumTable(p: Project, lang: Lang): Table | null {
   const rs = p.responses.filter((r) => r.goal.kind !== 'none');
   return {
     title: zh ? '优化方案' : 'Suggested settings',
+    sheet: zh ? '优化方案' : 'Suggested settings',
     rows: [['', ...p.factors.map(unit), ...rs.flatMap((r) => [unit(r), zh ? '95% 预测区间' : '95% PI']), zh ? '满意度' : 'Desirability'], ...o.solutions.map((s, i) => [String(i + 1), ...p.factors.map((f) => (typeof s.x[f.id] === 'number' ? sig(s.x[f.id] as number) : String(s.x[f.id]))), ...s.responses.flatMap((q) => [sig(q.prediction.mean), q.prediction.pi ? `[${sig(q.prediction.pi[0])}, ${sig(q.prediction.pi[1])}]` : '–']), num(s.desirability, 3)])],
-    note: `${zh ? '请在建议的条件下做几次验证试验；每次结果应落在预测区间内。' : 'Confirm the suggestion with a few new runs: each result should fall within the prediction interval.'}${o.free.length ? (zh ? ` 模型与 ${o.free.join('、')} 无关，可任意取值。` : ` The models do not depend on ${o.free.join(', ')}: any setting will do.`) : ''}${o.beyond.length ? (zh ? ` ${o.beyond.join('、')} 的允许范围超出了试验范围，结果是外推。` : ` The settings allowed for ${o.beyond.join(', ')} go beyond the experiment: this is extrapolation.`) : ''}`,
+    note: `${zh ? '目标：' : 'Goals: '}${goalsText(p, lang)}${confirmations(p).some((c) => c.responses.length) ? '' : zh ? ' 请在建议的条件下做几次验证试验；每次结果应落在预测区间内。' : ' Confirm the suggestion with a few new runs: each result should fall within the prediction interval.'}${o.free.length ? (zh ? ` 模型与 ${o.free.join('、')} 无关，可任意取值。` : ` The models do not depend on ${o.free.join(', ')}: any setting will do.`) : ''}${o.beyond.length ? (zh ? ` ${o.beyond.join('、')} 的允许范围超出了试验范围，结果是外推。` : ` The settings allowed for ${o.beyond.join(', ')} go beyond the experiment: this is extrapolation.`) : ''}`,
   };
 }
 
@@ -301,7 +345,7 @@ export function rangeTable(p: Project, r: Response, lang: Lang): Table {
   rows.push([zh ? '极差 R' : 'Range R', ...a.rows.map((x) => sig(x.range, 4))]);
   rows.push([zh ? '主次' : 'Rank', ...a.rows.map((x) => String(x.rank))]);
   if (a.rows.every((x) => x.best)) rows.push([zh ? '优水平' : 'Best setting', ...a.rows.map((x) => x.best!)]);
-  return { title: zh ? `极差分析：${r.name}` : `Range analysis: ${r.name}`, rows, note: `${zh ? 'K：各水平结果之和；k：平均值；R：k 的最大与最小之差。主次顺序：' : 'K: sum of the results at each setting; k: their mean; R: largest minus smallest k. Order of importance: '}${a.order}${zh ? '。' : '.'}${a.balanced ? '' : zh ? ' 各水平的试验次数不同，请以方差分析为准。' : ' The settings were not used equally often: rely on the analysis of variance.'}${['array', 'full', 'custom'].includes(p.design?.kind ?? '') ? '' : zh ? ' 极差分析适用于正交试验；这个设计请看方差分析和响应面。' : ' Range analysis is meant for orthogonal arrays; for this design use the analysis of variance and the surface.'}` };
+  return { title: zh ? `极差分析：${r.name}` : `Range analysis: ${r.name}`, sheet: zh ? '极差分析' : 'Range analysis', rows, note: `${zh ? 'K：各水平结果之和；k：平均值；R：k 的最大与最小之差。主次顺序：' : 'K: sum of the results at each setting; k: their mean; R: largest minus smallest k. Order of importance: '}${a.order}${zh ? '。' : '.'}${a.balanced ? '' : zh ? ' 各水平的试验次数不同，请以方差分析为准。' : ' The settings were not used equally often: rely on the analysis of variance.'}${['array', 'full', 'custom'].includes(p.design?.kind ?? '') ? '' : zh ? ' 极差分析适用于正交试验；这个设计请看方差分析和响应面。' : ' Range analysis is meant for orthogonal arrays; for this design use the analysis of variance and the surface.'}` };
 }
 
 /** All tables of one response. */
@@ -320,6 +364,8 @@ export function rScript(p: Project): string {
   const cols = p.factors.map((f, i) => (f.type === 'numeric' ? `  ${LETTERS[i]} = (c(${runs.map((r) => r.x[f.id]).join(', ')}) - ${(f.low + f.high) / 2}) / ${(f.high - f.low) / 2}` : `  ${LETTERS[i]} = factor(c(${runs.map((r) => q(String(r.x[f.id]))).join(', ')}), levels = c(${f.levels.map((l) => q(String(l))).join(', ')}))`));
   const blocks = new Set(runs.map((r) => r.block)).size > 1;
   if (blocks) cols.push(`  Block = factor(c(${runs.map((r) => r.block + 1).join(', ')}))`);
+  const cv = p.responses.map((r) => { try { return !!fitResponse(p, r).curvature; } catch { return false; } });
+  if (cv.some(Boolean)) cols.push(`  Curvature = c(${runs.map((r) => (r.type === 'center' || p.factors.every((f) => f.type !== 'numeric' || Math.abs(Number(r.x[f.id]) - (f.low + f.high) / 2) < 1e-9) ? 1 : 0)).join(', ')})`);
   p.responses.forEach((r, i) => cols.push(`  y${i + 1} = c(${runs.map((x) => (x.excluded || x.type === 'confirm' ? 'NA' : (r.values[x.id] ?? 'NA'))).join(', ')})`));
   const notes = runs.filter((x) => x.excluded || x.type === 'confirm').map((x) => `# Run ${x.order} ${x.excluded ? `is left out: ${x.note || 'no reason given'}` : 'is a confirmation run and not used to fit the models'}`);
   lines.push(cols.map((c, i) => c + (i < cols.length - 1 ? ',' : '')).join('\n'), ')', `# ${p.factors.map((f, i) => `${LETTERS[i]} = ${f.name}${f.unit ? ` (${f.unit})` : ''}${f.type === 'numeric' ? `, coded: ${setting(f.low)} = -1, ${setting(f.high)} = +1` : ''}`).join('; ')}`);
@@ -334,7 +380,7 @@ export function rScript(p: Project): string {
       return;
     }
     const y = { none: `y${i + 1}`, sqrt: `sqrt(y${i + 1})`, ln: `log(y${i + 1})`, log10: `log10(y${i + 1})`, inverse: `I(1/y${i + 1})`, square: `I(y${i + 1}^2)` }[r.transform];
-    lines.push('', `# ${r.name}${r.unit ? ` (${r.unit})` : ''}`, `m${i + 1} <- lm(${y} ~ ${[...(blocks ? ['Block'] : []), ...terms].join(' + ') || '1'}, data = d)`, `summary(m${i + 1})`, `drop1(m${i + 1}, scope = . ~ ., test = "F")   # partial sums of squares`, `local({ m <- m${i + 1}; y <- model.response(model.frame(m)); 1 - sum((resid(m) / (1 - hatvalues(m)))^2) / sum((y - mean(y))^2) })   # predicted R squared${blocks ? ' (blocks not separated)' : ''}`, `anova(m${i + 1}, lm(${y} ~ ${[...(blocks ? ['Block'] : []), `interaction(${letters.join(', ')}, drop = TRUE)`].join(' + ')}, data = d))   # lack of fit, when runs were repeated`);
+    lines.push('', `# ${r.name}${r.unit ? ` (${r.unit})` : ''}`, `m${i + 1} <- lm(${y} ~ ${[...(blocks ? ['Block'] : []), ...(cv[i] ? ['Curvature'] : []), ...terms].join(' + ') || '1'}, data = d)`, `summary(m${i + 1})`, `drop1(m${i + 1}, scope = . ~ ., test = "F")   # partial sums of squares`, `local({ m <- m${i + 1}; y <- model.response(model.frame(m)); 1 - sum((resid(m) / (1 - hatvalues(m)))^2) / sum((y - mean(y))^2) })   # predicted R squared${blocks ? ' (blocks not separated)' : ''}`, `anova(m${i + 1}, lm(${y} ~ ${[...(blocks ? ['Block'] : []), `interaction(${letters.join(', ')}, drop = TRUE)`].join(' + ')}, data = d))   # lack of fit, when runs were repeated`);
   });
   return lines.join('\n') + '\n';
 }

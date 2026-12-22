@@ -203,7 +203,7 @@ const cell = (s: string): CellValue => {
   const t = s.replace('−', '-');
   return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : s;
 };
-const sheet = (t: Table): Sheet => ({ name: t.title.replace(/[:：]\s*/, ' '), rows: [...t.rows.map((r, i) => (i ? r.map(cell) : r)), ...(t.note ? [[], [t.note]] : [])] });
+const sheet = (t: Table): Sheet => ({ name: t.sheet ?? t.title.replace(/[:：]\s*/, ' '), rows: [...t.rows.map((r, i) => (i ? r.map(cell) : r)), ...(t.note ? [[], [t.note]] : [])] });
 const hasResults = (r: Response) => Object.values(r.values).filter((v) => v !== null).length > 1;
 
 export function makeExport(p: Project, kind: ExportKind, o: ExportInput): { fileName: string; data: Buffer | string } {
@@ -245,7 +245,7 @@ export function makeExport(p: Project, kind: ExportKind, o: ExportInput): { file
     case 'xlsx': {
       const opt = optimumTable(p, lang);
       const list: Sheet[] = [sheet(runs), sheet(factorTable(p, lang))];
-      for (const r of done) for (const t of tables(p, r, lang)) list.push(sheet({ ...t, title: t.title.includes(r.name) ? t.title : `${t.title} ${r.name}` }));
+      for (const r of done) for (const t of tables(p, r, lang)) list.push(sheet({ ...t, sheet: `${(t.sheet ?? t.title).slice(0, 30 - Math.min(14, r.name.length))} ${r.name}` }));
       if (opt) list.push(sheet(opt));
       return { fileName: `${p.name} ${L(lang, 'results', '结果')}.xlsx`, data: writeXlsx(list) };
     }
