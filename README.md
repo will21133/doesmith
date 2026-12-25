@@ -125,7 +125,7 @@ npm run app
 
 ## Related tools
 
-[Powersmith](https://github.com/will21133/powersmith) (sample size and power) · [Plotsmith](https://github.com/will21133/plotsmith) (scientific figures) · [Tidysmith](https://github.com/will21133/tidysmith) (data cleaning) · [Semsmith](https://github.com/will21133/semsmith) (structural equation models) · [Qualsmith](https://github.com/will21133/qualsmith) (qualitative analysis) · [Tracesmith](https://github.com/will21133/tracesmith) (numbers from chart images)
+From the same author, all free and open source ([website](https://will21133.github.io)): [Plotsmith](https://github.com/will21133/plotsmith) (scientific figures and curve fitting) · [Semsmith](https://github.com/will21133/semsmith) (structural equation models) · [Qualsmith](https://github.com/will21133/qualsmith) (interviews and qualitative coding) · [Powersmith](https://github.com/will21133/powersmith) (sample size and power) · [Effismith](https://github.com/will21133/effismith) (efficiency analysis, DEA) · [Tidysmith](https://github.com/will21133/tidysmith) (data cleaning) · [Tracesmith](https://github.com/will21133/tracesmith) (numbers from chart images) · [Phylo Studio](https://github.com/will21133/phylo-studio) (phylogenetic trees).
 
 ## Licence
 
