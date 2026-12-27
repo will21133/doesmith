@@ -1,18 +1,61 @@
 # DOEsmith
 
-**Free, open-source design of experiments (DOE) for Mac and Windows.** Say what you can vary, get a run sheet with as few runs as possible, enter the results, and see which factors matter and which settings are best. A modern alternative to Design-Expert and the DOE part of Minitab, with an MCP server so AI assistants can plan and analyse experiments with you.
+Find the best settings with as few experiments as possible. Say what you can vary, do the runs it lists, type in the results, and see which factors matter and where the optimum is. Free, for Mac and Windows.
 
-[Download](https://github.com/will21133/doesmith/releases/latest) · [中文说明](docs/README.zh-CN.md) · [Connect an AI assistant](#use-it-with-an-ai-assistant-mcp) · [FAQ](#faq)
+[**Download**](https://github.com/will21133/doesmith/releases/latest) · [中文](docs/README.zh-CN.md)
 
-![DOEsmith: a response surface and a contour plot of the strength of a 3D-printed part](docs/images/screenshot.jpg)
+![Three factors, a Box-Behnken design with 17 runs, the analysis of variance, the response surface and the best settings](docs/images/demo.gif)
 
-## Why
+The example in the animation is a 3D-printed part: nozzle temperature, layer height and print speed, 17 runs, then the settings that make it strong without taking all day. The same steps work for a chemical reaction, a recipe or a machine.
 
-Changing one factor at a time wastes runs and misses interactions. Designed experiments do better, but the usual software costs hundreds to thousands of dollars, and the free route is writing R code. DOEsmith covers what most theses and lab projects need, explains itself in plain words, and works offline.
+It handles Box-Behnken and central composite designs, screening designs for many factors, orthogonal arrays (L4 to L27) with range analysis, and D-optimal designs with categories. Design-Expert is the usual program for this; it does more and has to be paid for.
 
-It is made for students, researchers and engineers in chemistry, materials, food technology, mechanical and process engineering, and manufacturing.
+## Which design do I need?
 
-## What it does
+| Question | Factors | Usual choice |
+|---|---|---|
+| Which of many factors matter at all? | 4–11 | Fractional factorial, or Plackett–Burman when runs are scarce |
+| What are the best settings? | 2 | Central composite, 13 runs |
+| | 3 | Box–Behnken, 17 runs |
+| | 4–5 | Box–Behnken or face-centred composite |
+| Which of three to five levels is best? | 3–13 | Orthogonal array |
+
+With many factors, screen first and optimise the two to four that matter.
+
+## Three ways to fool yourself
+
+- **A high R² with a significant lack of fit.** The model misses something. Look at the residuals.
+- **An optimum on the edge of the range.** The real one is probably outside. Shift the range and go on.
+- **No confirmation runs.** The prediction is only a calculation until you have made the thing. One click adds the runs and compares them with the prediction interval.
+
+The program points these out, but the judgement is yours.
+
+## Checked against R
+
+Sums of squares, F and p values, lack of fit, coefficients, prediction intervals and more agree with R (`lm`, `drop1`, `rsm`) to 7 digits, including textbook examples. It uses partial sums of squares, the default of Design-Expert, but has not been compared with that program directly.
+
+**Not possible yet:** mixture designs and split plots. `.dxpx` files cannot be opened; export a table first.
+
+## Install
+
+[Download](https://github.com/will21133/doesmith/releases/latest) `arm64.dmg` for a Mac with an M-series chip, `x86_64.dmg` for a Mac with Intel, or `x64-setup.exe` for Windows 10 or 11.
+
+The first start brings a warning, because I have not bought a developer certificate. Mac: **System Settings → Privacy & Security → Open Anyway**. Windows: **More info → Run anyway**. The installers are built in public by [GitHub Actions](https://github.com/will21133/doesmith/actions) from the code here. It works offline and has no account.
+
+## With an AI assistant
+
+If you use Claude or another assistant that supports MCP, you can describe the experiment in words and let it set up the design, enter results and read the analysis with you. [How to connect it](docs/ai-assistants.md). Everything works without one.
+
+## FAQ
+
+**Can I analyse an experiment I have already done?** Yes. Make a new experiment, choose *I already have results*, and mark which columns are factors and which were measured. It does not open `.dxpx` files: export the table from Design-Expert first.
+
+**Why are there no p values?** All runs were used by the model. Remove small terms (the half-normal plot shows which effects stand out), or add centre points or repeats.
+
+**How many runs do I need?** The design page shows the runs of every option and how many degrees of freedom are left to check the model and to measure error.
+
+<details>
+<summary><b>Everything it can do, in detail</b></summary>
 
 **1. Design**
 - Tells you which designs fit your factors and your question, how many runs each takes, and what it can and cannot tell.
@@ -37,91 +80,22 @@ It is made for students, researchers and engineers in chemistry, materials, food
 
 In English and Chinese. Your data stays on your computer.
 
-## Download
+</details>
 
-| | |
-|---|---|
-| Mac with Apple silicon (M1 or later) | `DOEsmith_…_arm64.dmg` |
-| Mac with Intel | `DOEsmith_…_x86_64.dmg` |
-| Windows 10 / 11 | `DOEsmith_…_x64-setup.exe` |
+## Running from source
 
-Get them from the [latest release](https://github.com/will21133/doesmith/releases/latest). The apps are not signed with a paid certificate. On a Mac, the first time, open **System Settings → Privacy & Security** and choose **Open Anyway**. On Windows choose **More info → Run anyway**.
-
-## Which design should I use?
-
-| Question | Factors | Usual choice |
-|---|---|---|
-| Which of many factors matter? | 4–11 | Fractional factorial of resolution IV or higher; Plackett–Burman if runs are very scarce |
-| What are the best settings? | 2 | Central composite (13 runs) |
-| | 3 | Box–Behnken (17 runs) |
-| | 4–5 | Box–Behnken or face-centred central composite |
-| | with categories | D-optimal |
-| Which of 3–5 levels is best, factor by factor? | 3–13 | Orthogonal array: L9, L16', L18, L25, L27 |
-
-With many factors, screen first and optimise the two to four that matter.
-
-## Use it with an AI assistant (MCP)
-
-DOEsmith includes a [Model Context Protocol](https://modelcontextprotocol.io) server. An assistant such as Claude can suggest a design, make the run sheet, enter the results you give it, fit and reduce models and find the best settings. The numbers come from DOEsmith's engine, not from the language model, and you see the same project in the app.
-
-In the app, choose **Connect AI** and copy the configuration. From source:
-
-```json
-{
-  "mcpServers": {
-    "doesmith": { "command": "node", "args": ["/path/to/doesmith/mcp/main.ts"] }
-  }
-}
-```
-
-Then ask, for example:
-
-> I want to maximise the strength of a 3D-printed part. I can vary nozzle temperature 200–230 °C, layer height 0.1–0.3 mm and speed 40–80 mm/s, and I can print about 17 parts. Plan the experiment in DOEsmith.
-
-> The results are in ~/Downloads/runs.xlsx. Which factors matter, and what settings are best if printing should also stay under an hour?
-
-| Tool | What it does |
-|---|---|
-| `suggest_designs` | Designs that fit the factors, the aim and the number of runs |
-| `list_projects`, `create_project`, `get_project`, `set_factors`, `set_responses` | Projects, factors, responses and their goals |
-| `create_design` | Randomised run sheet; what it can estimate; aliases |
-| `enter_results`, `import_runs`, `exclude_run` | Measured values from the person or a file |
-| `power`, `add_runs`, `follow_up` | Is the design large enough; confirmation runs, centre points, axial runs, fold-over; the next experiment after screening |
-| `model_summary`, `fit_model`, `reduce_model`, `diagnostics` | Model choice, ANOVA, equations, warnings, residuals, Box–Cox |
-| `range_analysis` | K, k, R and best levels of orthogonal arrays |
-| `predict`, `optimize` | Predictions with intervals; best settings for one or several goals |
-| `report`, `export` | Text in English or Chinese; Word, Excel, CSV, R |
-
-## Accuracy
-
-The test suite compares DOEsmith with R (`lm`, `drop1` and the `rsm` package) for Box–Behnken and blocked central composite designs, a two-level factorial, categories and an orthogonal array: sums of squares, F and p values, lack of fit, coefficients, leverage, studentised residuals, Cook's distance, PRESS, prediction intervals and the stationary point agree to 7 digits. Textbook examples are included: ChemReact (Myers, Montgomery & Anderson-Cook), the filtration rate experiment (Montgomery) with Lenth's method, and a classic L9 range analysis. All orthogonal arrays and factorial designs are checked for balance and orthogonality. The reference values are made by [`make_reference.R`](tests/fixtures/make_reference.R).
-
-## FAQ
-
-**Is DOEsmith a free alternative to Design-Expert?** Yes, for factorial, response surface, orthogonal and D-optimal designs and their analysis. Mixture designs and split-plot designs are not available yet.
-
-**Can I analyse an experiment I have already done?** Yes. Make a new experiment, choose *I already have results*, and mark which columns are factors and which were measured. It does not open `.dxpx` files: export the table from Design-Expert first.
-
-**Do I get the same numbers as Design-Expert?** The analysis of variance uses partial (type III) sums of squares, as Design-Expert does by default, and the same fit statistics. Settings of the optimum can differ slightly when several are equally good.
-
-**Why are there no p values?** All runs were used by the model. Remove small terms (the half-normal plot shows which effects stand out), or add centre points or repeats.
-
-**How many runs do I need?** The design page shows the runs of every option and how many degrees of freedom are left to check the model and to measure error.
-
-**Can I cite it?** See [CITATION.cff](CITATION.cff).
-
-## Run from source
-
-Node.js 22.18 or later:
+Node.js 22.18 or newer.
 
 ```bash
 git clone https://github.com/will21133/doesmith.git
-cd doesmith
-npm install
-npm run app
+cd doesmith && npm install
+npm run app     # opens in your browser
+npm test
 ```
 
-`npm test` runs the tests. `npm run desktop` builds the Mac app, `npm run desktop:win` the Windows installer (Rust needed). The engine is in `core/` (TypeScript, no dependencies), the local service in `app/`, the MCP server in `mcp/`, the interface in `web/`.
+## How it was made
+
+I am a student and wrote this with a lot of help from AI coding tools; the commit history shows it. The numbers are tested against R rather than taken on trust.
 
 ## Related tools
 
@@ -129,4 +103,4 @@ From the same author, all free and open source ([website](https://will21133.gith
 
 ## Licence
 
-GPL-3.0-or-later.
+GPL-3.0-or-later. To cite DOEsmith, use the [citation file](CITATION.cff).
