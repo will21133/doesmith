@@ -725,6 +725,49 @@ kbd {
   margin: 18px 0 8px;
   flex-wrap: wrap;
 }
+.home-main.first {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  gap: 52px;
+  align-items: start;
+  max-width: 1120px;
+  padding-top: 7vh;
+}
+.home-example {
+  margin: 0;
+}
+.home-example button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.home-example img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border-strong);
+  background: #fff;
+}
+.home-example span {
+  display: block;
+  margin-top: 8px;
+}
+.home-example button:hover span {
+  color: var(--text);
+  text-decoration: underline;
+}
+@media (max-width: 860px) {
+  .home-main.first {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+}
 .home-list {
   margin-top: 30px;
 }

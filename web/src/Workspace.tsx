@@ -1,6 +1,6 @@
 // The project: four steps from factors to the best settings.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Undo2, Redo2, Download, Languages, Home as HomeIcon, Sparkles } from 'lucide-react';
+import { Undo2, Redo2, Download, Languages, Home as HomeIcon, Plug } from 'lucide-react';
 import type { Change, Project } from '../../core/model.ts';
 import { Boundary } from './Boundary.tsx';
 import { fillFromTable } from '../../core/plan.ts';
@@ -156,7 +156,7 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
         <span className={`save-status ${s.status}`}>{s.status === 'saving' ? L('Saving…', '保存中…') : s.status === 'error' ? t('saveFailed') : L('Saved', '已保存')}</span>
         <span className="spacer" />
         <button type="button" className="btn ghost" onClick={() => dialog(<AIDialog onClose={() => dialog(null)} />)}>
-          <Sparkles size={14} /> {L('Connect AI', '连接 AI')}
+          <Plug size={14} /> {L('Connect AI', '连接 AI')}
         </button>
         <Menu
           align="right"

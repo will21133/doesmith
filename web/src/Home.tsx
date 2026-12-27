@@ -1,10 +1,12 @@
 // Start page: projects on this computer, open a data file or project, example.
 import { useEffect, useRef, useState } from 'react';
-import { FolderOpen, Plus, FileUp, Sparkles, MoreHorizontal, BookOpen, Languages } from 'lucide-react';
+import { FolderOpen, Plus, FileUp, MoreHorizontal, BookOpen, Languages, Plug } from 'lucide-react';
 import { api, fileBase64, type ProjectInfo } from './api.ts';
 import { t, errText, getLang, setLang, useLang, L, fmtDate } from './i18n.ts';
 import { Confirm, Menu, toast } from './ui.tsx';
 import { AIDialog, Logo } from './dialogs.tsx';
+import exampleEn from './images/example-en.png';
+import exampleZh from './images/example-zh.png';
 
 export function Home({ onOpen }: { onOpen: (id: string) => void }) {
   useLang();
@@ -40,15 +42,15 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
         <Logo />
         <span className="spacer" />
         <button type="button" className="btn ghost" onClick={() => setDialog('ai')}>
-          <Sparkles size={14} /> {L('Connect AI', '连接 AI')}
+          <Plug size={14} /> {L('Connect AI', '连接 AI')}
         </button>
         <button type="button" className="btn ghost" title={L('Language', '语言')} onClick={() => setLang(getLang() === 'zh' ? 'en' : 'zh')}>
           <Languages size={14} /> {getLang() === 'zh' ? 'English' : '中文'}
         </button>
       </header>
-      <main className="home-main">
+      <main className={`home-main${list?.length === 0 ? ' first' : ''}`}>
         <div className="home-intro">
-          <h1>{L('Plan experiments that answer the question', '设计能回答问题的试验')}</h1>
+          <h1>{L('Design of experiments', '试验设计与分析')}</h1>
           <p className="muted">{L('Choose the factors, get a run sheet with as few runs as possible, enter the results, and see which factors matter and which settings are best.', '选好因素，用尽量少的试验次数生成试验表；填入结果，就能看到哪些因素重要、最佳条件是什么。')}</p>
           <div className="home-actions">
             <button type="button" className="btn primary" onClick={create}>
@@ -83,12 +85,18 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
           </div>
           <p className="muted small">{L('Results from an earlier experiment? Make a new experiment, then import the table.', '已有试验结果？先新建试验，再导入表格。')}</p>
         </div>
+        {list?.length === 0 ? (
+          <figure className="home-example">
+            <button type="button" onClick={() => void api.example(getLang()).then((r) => onOpen(r.id), (e) => toast(errText(e), 'error'))}>
+              <img src={getLang() === 'zh' ? exampleZh : exampleEn} width={756} height={663} alt="" />
+              <span>{getLang() === 'zh' ? '示例：3D 打印件的强度，17 次试验。点图片打开。' : 'Example: strength of 3D-printed parts, 17 runs. Click to open it.'}</span>
+            </button>
+          </figure>
+        ) : (
         <section className="home-list">
           <h2>{L('Projects', '项目')}</h2>
           {list === null ? (
             <p className="muted">{L('Loading…', '载入中…')}</p>
-          ) : list.length === 0 ? (
-            <p className="muted empty">{L('No projects yet. Start one, or try the example.', '还没有项目。新建一个，或试试示例。')}</p>
           ) : (
             <ul className="project-cards">
               {list.map((p) => (
@@ -122,6 +130,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
             <FolderOpen size={12} /> {L('Open the projects folder', '打开项目文件夹')}
           </button>
         </section>
+        )}
       </main>
       {dialog === 'ai' && <AIDialog onClose={() => setDialog(null)} />}
       {dialog && typeof dialog === 'object' && 'del' in dialog && (

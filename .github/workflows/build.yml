@@ -83,6 +83,55 @@ jobs:
           name: DOEsmith-Windows
           path: src-tauri/target/release/bundle/nsis/*.exe
 
+  linux:
+    name: Linux packages
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file xvfb
+      - run: npm ci
+      - run: node scripts/bundle.mjs
+      - name: Build packages
+        run: npx tauri build --bundles deb,appimage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+      - name: Install and self-test
+        run: |
+          check() {
+            local data="$RUNNER_TEMP/selftest-$1"; shift
+            mkdir -p "$data/exports"
+            env DOESMITH_SELFTEST=1 DOESMITH_DATA_DIR="$data" DOESMITH_EXPORT_DIR="$data/exports" xvfb-run -a "$@" > "$data/out.txt" 2>&1 &
+            for i in $(seq 1 60); do
+              sleep 2
+              grep -qsE '"step":"(done|error)"' "$data/selftest.log" && break
+            done
+            pkill -x doesmith || true
+            cat "$data/selftest.log" || { cat "$data/out.txt"; find "$HOME/.local/share" -name server.log -exec cat {} +; return 1; }
+            ! grep -q '"ok":false' "$data/selftest.log" && grep -q '"step":"done"' "$data/selftest.log" && [ -n "$(ls -A "$data/exports")" ]
+          }
+          sudo apt-get install -y ./src-tauri/target/release/bundle/deb/*.deb
+          check deb doesmith
+          chmod +x src-tauri/target/release/bundle/appimage/*.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 check appimage ./src-tauri/target/release/bundle/appimage/*.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DOEsmith-Linux
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
+
   macos:
     name: macOS (${{ matrix.arch }})
     needs: test
@@ -119,7 +168,7 @@ jobs:
 
   release:
     name: Release
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
@@ -129,5 +178,8 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          files: |
+            dist/*.*
+            dist/**/*.deb
+            dist/**/*.AppImage
           generate_release_notes: true
