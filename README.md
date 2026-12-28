@@ -1,4 +1,4 @@
-# DOEsmith
+# DOEsmith: design of experiments and response surfaces
 
 Find the best settings with as few experiments as possible. Say what you can vary, do the runs it lists, type in the results, and see which factors matter and where the optimum is. Free, for Mac and Windows.
 
