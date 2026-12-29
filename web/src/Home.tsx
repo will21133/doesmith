@@ -1,4 +1,5 @@
 // Start page: projects on this computer, open a data file or project, example.
+import { UpdateNote } from './UpdateNote.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { FolderOpen, Plus, FileUp, MoreHorizontal, BookOpen, Languages, Plug } from 'lucide-react';
 import { api, fileBase64, type ProjectInfo } from './api.ts';
@@ -132,6 +133,9 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
         </section>
         )}
       </main>
+      <footer className="update-foot">
+        <UpdateNote app="DOEsmith" />
+      </footer>
       {dialog === 'ai' && <AIDialog onClose={() => setDialog(null)} />}
       {dialog && typeof dialog === 'object' && 'del' in dialog && (
         <Confirm

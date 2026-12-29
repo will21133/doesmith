@@ -1,6 +1,7 @@
 // Local HTTP service for the interface. Listens on 127.0.0.1 only.
 // - Checks the Host header (DNS rebinding) and the Origin of every change request.
 // - Change requests must be JSON, which cross-site forms cannot send.
+import { updates } from './update.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync, existsSync, statSync, writeFileSync, mkdirSync, appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -137,6 +138,7 @@ export function makeServer(store: Store, port: number) {
 
   const lang = (b: any): 'en' | 'zh' => (b?.lang === 'zh' ? 'zh' : 'en');
 
+  const update = updates('doesmith', APP_VERSION, store.root);
   type Handler = (m: RegExpMatchArray, body: any, url: URL) => Promise<unknown> | unknown;
   const routes: [string, RegExp, Handler][] = [
     [
@@ -151,6 +153,8 @@ export function makeServer(store: Store, port: number) {
         mcp: { command: process.execPath, args: [MCP_ENTRY], env: { DOESMITH_DATA_DIR: store.root } },
       }),
     ],
+    ['GET', /^\/api\/update$/, () => update.get()],
+    ['POST', /^\/api\/update$/, (_m, b) => (typeof b.auto === 'boolean' ? update.setAuto(b.auto) : b.open === true ? (openPath(update.page), update.get()) : update.check())],
     ['GET', /^\/api\/projects$/, () => store.list()],
     [
       'POST',
