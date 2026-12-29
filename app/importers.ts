@@ -12,6 +12,39 @@ export interface Column {
 
 export const DATA_EXT = ['csv', 'tsv', 'txt', 'xlsx', 'sav', 'zsav'];
 
+/**
+ * Whether bytes that are no UTF-8 are Chinese (GB18030) rather than Western European (Windows-1252).
+ * Chinese characters are pairs of high bytes, often several in a row; in European words a high byte mostly stands alone among ASCII letters.
+ */
+export function looksChinese(b: Uint8Array): boolean {
+  const letter = (c: number | undefined) => c !== undefined && ((c >= 65 && c <= 90) || (c >= 97 && c <= 122));
+  let chinese = 0;
+  let western = 0;
+  const n = Math.min(b.length, 200_000);
+  for (let i = 0; i < n; i++) {
+    if (b[i] < 0x80) continue;
+    let j = i;
+    while (j < b.length && b[j] >= 0x80) j++;
+    const [x, y] = [b[i], b[i + 1]];
+    const before = letter(b[i - 1]);
+    const after = letter(b[j]);
+    // Three and more in a row do not occur in European words
+    if (j - i > 2) chinese += (j - i) >> 1;
+    // One alone: é. Before a sign such as _ it may also be the first half of a rare Chinese character
+    else if (j - i === 1) western += b[j] >= 0x40 && b[j] <= 0x7e && !after ? 0 : 1;
+    // Two accented letters inside a word, a doubled one at its end, or "¡Él": HÄÄT, SÄÄ
+    else if ((before && after) || ((before || after) && x === y) || (x === 0xa1 && after && [0xc1, 0xc9, 0xcd, 0xd3, 0xda].includes(y))) western++;
+    // Punctuation, Greek and the 3755 common characters
+    else if (y >= 0xa1 && ((x >= 0xa1 && x <= 0xa9) || (x >= 0xb0 && x <= 0xd7))) chinese++;
+    // Rare characters next to a letter look like two accented letters: pää
+    else if (before || after) western++;
+    else chinese++;
+    i = j;
+  }
+  // A tie speaks for Chinese: a column of European words gives far more single letters
+  return chinese > 0 && chinese >= western && !new TextDecoder('gb18030').decode(b.subarray(0, n)).slice(0, -2).includes('\ufffd');
+}
+
 /** Decode text bytes: UTF-8 (with or without BOM), UTF-16 with a BOM, else GB18030 or Windows-1252. */
 export function decodeText(buf: Buffer): string {
   if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf.subarray(2));
@@ -19,11 +52,7 @@ export function decodeText(buf: Buffer): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, '');
   } catch {
-    // Not UTF-8: Chinese Windows files are usually GB18030 (GBK); otherwise Windows-1252
-    const gb = new TextDecoder('gb18030').decode(buf);
-    const cjk = (gb.match(/[一-鿿]/g) ?? []).length;
-    const odd = (gb.match(/[\uFFFD\u0080-\u00ff]/g) ?? []).length;
-    return cjk > odd ? gb : new TextDecoder('windows-1252').decode(buf);
+    return new TextDecoder(looksChinese(buf) ? 'gb18030' : 'windows-1252').decode(buf);
   }
 }
 
