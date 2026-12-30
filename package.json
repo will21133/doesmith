@@ -10,6 +10,7 @@
     "start": "node app/main.ts",
     "mcp": "node mcp/main.ts",
     "build": "vite build",
+    "online": "vite build --mode online",
     "dev:web": "vite",
     "test": "node --test \"tests/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p .",
@@ -33,7 +34,9 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "buffer": "^6.0.3",
     "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
     "typescript": "^7.1.2",
     "vite": "^8.4.4"
   }

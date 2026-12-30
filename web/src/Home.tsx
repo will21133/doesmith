@@ -8,6 +8,7 @@ import { Confirm, Menu, toast } from './ui.tsx';
 import { AIDialog, Logo } from './dialogs.tsx';
 import exampleEn from './images/example-en.png';
 import exampleZh from './images/example-zh.png';
+import { DesktopLink, ONLINE } from './online.tsx';
 
 export function Home({ onOpen }: { onOpen: (id: string) => void }) {
   useLang();
@@ -42,9 +43,9 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
       <header className="home-top">
         <Logo />
         <span className="spacer" />
-        <button type="button" className="btn ghost" onClick={() => setDialog('ai')}>
+        {ONLINE ? <DesktopLink app="doesmith" className="btn ghost" size={14} /> : (<button type="button" className="btn ghost" onClick={() => setDialog('ai')}>
           <Plug size={14} /> {L('Connect AI', '连接 AI')}
-        </button>
+        </button>)}
         <button type="button" className="btn ghost" title={L('Language', '语言')} onClick={() => setLang(getLang() === 'zh' ? 'en' : 'zh')}>
           <Languages size={14} /> {getLang() === 'zh' ? 'English' : '中文'}
         </button>
@@ -127,9 +128,9 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
               ))}
             </ul>
           )}
-          <button type="button" className="link small data-folder" onClick={() => api.openDataFolder()}>
+          {!ONLINE && (<button type="button" className="link small data-folder" onClick={() => api.openDataFolder()}>
             <FolderOpen size={12} /> {L('Open the projects folder', '打开项目文件夹')}
-          </button>
+          </button>)}
         </section>
         )}
       </main>
@@ -140,7 +141,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
       {dialog && typeof dialog === 'object' && 'del' in dialog && (
         <Confirm
           title={L(`Delete “${dialog.del.name}”?`, `删除“${dialog.del.name}”？`)}
-          body={L('The project moves to the .trash folder inside the projects folder, where it can be recovered.', '项目会移到项目文件夹里的 .trash 文件夹，可以找回。')}
+          body={ONLINE ? L('It is deleted from this browser and cannot be brought back.', '会从这个浏览器里删除，找不回来。') : L('The project moves to the .trash folder inside the projects folder, where it can be recovered.', '项目会移到项目文件夹里的 .trash 文件夹，可以找回。')}
           danger
           onClose={() => setDialog(null)}
           onConfirm={() => api.remove(dialog.del.id).then(refresh, (e) => toast(errText(e), 'error'))}

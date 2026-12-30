@@ -15,6 +15,7 @@ import { AnalysePage } from './AnalysePage.tsx';
 import { OptimisePage } from './OptimisePage.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
 import { reportFigures } from './figures.tsx';
+import { DesktopLink, ONLINE } from './online.tsx';
 
 export type Step = 'design' | 'runs' | 'analyse' | 'optimise';
 
@@ -155,9 +156,9 @@ function Loaded({ s, onClose }: { s: ProjectState; onClose: () => void }) {
         </button>
         <span className={`save-status ${s.status}`}>{s.status === 'saving' ? L('Saving…', '保存中…') : s.status === 'error' ? t('saveFailed') : L('Saved', '已保存')}</span>
         <span className="spacer" />
-        <button type="button" className="btn ghost" onClick={() => dialog(<AIDialog onClose={() => dialog(null)} />)}>
+        {ONLINE ? <DesktopLink app="doesmith" className="btn ghost" size={14} /> : (<button type="button" className="btn ghost" onClick={() => dialog(<AIDialog onClose={() => dialog(null)} />)}>
           <Plug size={14} /> {L('Connect AI', '连接 AI')}
-        </button>
+        </button>)}
         <Menu
           align="right"
           trigger={(open) => (

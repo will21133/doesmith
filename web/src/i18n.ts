@@ -58,9 +58,22 @@ const zh: Dict = {
   undoHint: '这一步可以撤销。',
 };
 
+if (import.meta.env?.MODE === 'online') {
+  const [e, z] = [en, zh] as unknown as Record<string, string>[];
+  e.savedTo = e.savedTo.replace('Saved to', 'Downloaded');
+  z.savedTo = z.savedTo.replace('已保存到', '已下载');
+  if ('deleteProjectBody' in e) {
+    e.deleteProjectBody = 'It is deleted from this browser and cannot be brought back.';
+    z.deleteProjectBody = '会从这个浏览器里删除，找不回来。';
+  }
+}
+
 const dicts: Record<Lang, Dict> = { en, zh };
 
 function initial(): Lang {
+  // The address decides first: links from a Chinese page open in Chinese
+  const asked = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('lang');
+  if (asked === 'en' || asked === 'zh') return asked;
   try {
     const saved = localStorage.getItem('doesmith.lang');
     if (saved === 'en' || saved === 'zh') return saved;
