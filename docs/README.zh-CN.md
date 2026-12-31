@@ -1,8 +1,8 @@
 # DOEsmith：试验设计与响应面分析
 
-用尽量少的试验找到最佳条件。写下哪些因素可以变，按它列的表做试验，填上结果，就能看到哪些因素重要、最优点在哪里。免费，Mac 和 Windows 都能用。
+用尽量少的试验找到最佳条件。写下哪些因素可以变，按它列的表做试验，填上结果，就能看到哪些因素重要、最优点在哪里。免费，打开网页就能用，也有 Mac、Windows 和 Linux 版。
 
-[**在线使用**](https://will21133.github.io/doesmith/online/?lang=zh) · [**下载**](https://github.com/will21133/doesmith/releases/latest) · [English](../README.md)
+[**在线使用**](https://will21133.github.io/doesmith/online/?lang=zh) · [**下载**](https://github.com/will21133/doesmith/releases/latest) · [数字是怎么核对的](https://will21133.github.io/zh/checks/) · [English](../README.md)
 
 ![三个因素、17 次的 Box-Behnken 设计、方差分析、响应曲面和最佳条件](images/demo-zh.gif)
 

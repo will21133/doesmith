@@ -1,8 +1,8 @@
 # DOEsmith: design of experiments and response surfaces
 
-Find the best settings with as few experiments as possible. Say what you can vary, do the runs it lists, type in the results, and see which factors matter and where the optimum is. Free, for Mac and Windows.
+Find the best settings with as few experiments as possible. Say what you can vary, do the runs it lists, type in the results, and see which factors matter and where the optimum is. Free, in the browser or on Mac, Windows and Linux.
 
-[**Use it in the browser**](https://will21133.github.io/doesmith/online/) · [**Download**](https://github.com/will21133/doesmith/releases/latest) · [中文](docs/README.zh-CN.md)
+[**Use it in the browser**](https://will21133.github.io/doesmith/online/) · [**Download**](https://github.com/will21133/doesmith/releases/latest) · [How the numbers are checked](https://will21133.github.io/checks/) · [中文](docs/README.zh-CN.md)
 
 ![Three factors, a Box-Behnken design with 17 runs, the analysis of variance, the response surface and the best settings](docs/images/demo.gif)
 
