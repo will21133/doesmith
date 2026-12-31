@@ -100,7 +100,7 @@ jobs:
       - name: System libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file xvfb
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file xvfb
       - run: npm ci
       - run: node scripts/bundle.mjs
       - name: Build packages
@@ -121,7 +121,7 @@ jobs:
             cat "$data/selftest.log" || { cat "$data/out.txt"; find "$HOME/.local/share" -name server.log -exec cat {} +; return 1; }
             ! grep -q '"ok":false' "$data/selftest.log" && grep -q '"step":"done"' "$data/selftest.log" && [ -n "$(ls -A "$data/exports")" ]
           }
-          sudo apt-get install -y ./src-tauri/target/release/bundle/deb/*.deb
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y ./src-tauri/target/release/bundle/deb/*.deb
           check deb doesmith
           chmod +x src-tauri/target/release/bundle/appimage/*.AppImage
           APPIMAGE_EXTRACT_AND_RUN=1 check appimage ./src-tauri/target/release/bundle/appimage/*.AppImage
